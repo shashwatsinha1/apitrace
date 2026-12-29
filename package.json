@@ -26,23 +26,25 @@
   },
   "scripts": {
     "build": "node scripts/build-sdk.js",
-    "test": "npm run build && node --test test/*.test.js",
+    "test": "npm run build && node --env-file=.env --test test/*.test.js",
     "start:server": "node --env-file=.env server.js",
     "start:app": "npm run build && node --env-file=.env index.js",
     "db:migrate": "node --env-file=.env scripts/migrate.js",
-    "verify:ingest": "npm run build && node --env-file=.env scripts/verify-ingest.js"
+    "verify:ingest": "npm run build && node --env-file=.env scripts/verify-ingest.js",
+    "verify:migrations": "node --env-file=.env scripts/verify-migration-preservation.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "express": "^5.3.0"
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
-    "pg": "^8.23.1",
     "typescript": "^7.1.2"
   }
 }

@@ -4,7 +4,7 @@ import { apiTracker } from "./tracker.js";
 const app = express();
 
 app.use(apiTracker({
-  apiKey: process.env.MONITOR_API_KEY,
+  apiKey: process.env.PROJECT_API_KEY,
   trackerUrl: "http://127.0.0.1:4000",
   batchSize: 50,
   flushIntervalMs: 5000,

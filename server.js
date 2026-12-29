@@ -1,61 +1,109 @@
 import express from "express";
 import pg from "pg";
 import { pathToFileURL } from "node:url";
+import { createAuthMiddleware, createAuthRouter } from "./lib/auth.js";
+import { readApiKeyPrefix, verifyProjectApiKey } from "./lib/api-keys.js";
+import { createProjectRouter, getProjectStats } from "./lib/projects.js";
 
-const app = express();
-app.use(express.json({ limit: "256kb" }));
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+pool.on("error", (error) => console.error("Database pool error:", error.code ?? "unknown"));
 
-const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-db.on("error", (err) => console.error("DB error:", err.message));
-
-app.post("/v1/ingest", async (req, res) => {
-  const key = process.env.MONITOR_API_KEY;
-  if (!key || req.headers.authorization !== `Bearer ${key}`) return res.sendStatus(401);
-
-  const logs = req.body;
-  const valid = Array.isArray(logs) && logs.length <= 500 && logs.every((l) => {
-    const hasValidTimestamp = l?.at === undefined ||
-      (typeof l.at === "string" && Number.isFinite(Date.parse(l.at)));
-    const hasValidIp = l?.ip === undefined ||
-      (typeof l.ip === "string" && l.ip.length <= 64);
-    return typeof l?.method === "string" && l.method.length > 0 && l.method.length <= 32 &&
-      typeof l.route === "string" && l.route.length > 0 && l.route.length <= 2048 &&
-      Number.isInteger(l.status) && l.status >= 100 && l.status <= 599 &&
-      typeof l.ms === "number" && Number.isFinite(l.ms) && l.ms >= 0 && hasValidTimestamp && hasValidIp;
+function validRequestLogs(logs) {
+  return Array.isArray(logs) && logs.length <= 500 && logs.every((log) => {
+    const hasValidTimestamp = log?.at === undefined ||
+      (typeof log.at === "string" && Number.isFinite(Date.parse(log.at)));
+    const hasValidIp = log?.ip === undefined ||
+      (typeof log.ip === "string" && log.ip.length <= 64);
+    return typeof log?.method === "string" && log.method.length > 0 && log.method.length <= 32 &&
+      typeof log.route === "string" && log.route.length > 0 && log.route.length <= 2048 &&
+      Number.isInteger(log.status) && log.status >= 100 && log.status <= 599 &&
+      typeof log.ms === "number" && Number.isFinite(log.ms) && log.ms >= 0 && hasValidTimestamp && hasValidIp;
   });
-  if (!valid) return res.status(400).json({ error: "bad data" });
+}
 
-  try {
-    await db.query(
-      `INSERT INTO request_logs (method, route, status_code, response_time_ms, created_at, ip)
-       SELECT m, r, s, t, COALESCE(a, now()), i
-       FROM unnest($1::text[], $2::text[], $3::int[], $4::real[], $5::timestamptz[], $6::text[]) AS x(m, r, s, t, a, i)`,
-      [logs.map((l) => l.method), logs.map((l) => l.route),
-       logs.map((l) => l.status), logs.map((l) => l.ms), logs.map((l) => l.at ?? null),
-       logs.map((l) => l.ip ?? null)]
-    );
-    res.sendStatus(202);
-  } catch (err) {
-    console.error("Save failed:", err.code, err.message);
-    res.sendStatus(500);
+function bearerValue(req) {
+  const match = /^Bearer ([^\s]+)$/.exec(req.get("authorization") ?? "");
+  return match?.[1] ?? null;
+}
+
+function createIngestAuthentication(db) {
+  return async (req, res, next) => {
+    const key = bearerValue(req);
+    const prefix = readApiKeyPrefix(key);
+    if (!prefix) return res.status(401).json({ error: "unauthorized" });
+
+    try {
+      const { rows } = await db.query(
+        "SELECT id, project_id, key_prefix, key_hash FROM api_keys WHERE key_prefix = $1 AND revoked_at IS NULL",
+        [prefix],
+      );
+      const candidate = rows[0];
+      if (!verifyProjectApiKey(candidate, key)) return res.status(401).json({ error: "unauthorized" });
+
+      const touch = await db.query(
+        "UPDATE api_keys SET last_used_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING project_id",
+        [candidate.id],
+      );
+      if (touch.rows.length === 0) return res.status(401).json({ error: "unauthorized" });
+      req.ingestProjectId = touch.rows[0].project_id;
+      return next();
+    } catch {
+      return res.status(500).json({ error: "internal_error" });
+    }
+  };
+}
+
+export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOKEN_SECRET } = {}) {
+  if (!process.env.DATABASE_URL && db === pool) throw new Error("DATABASE_URL is required.");
+  if (typeof tokenSecret !== "string" || Buffer.byteLength(tokenSecret, "utf8") < 32) {
+    throw new Error("AUTH_TOKEN_SECRET must contain at least 32 bytes.");
   }
-});
-app.get("/stats", async (req, res) => {
-  try {
-    const { rows } = await db.query(`
-      SELECT method, route, COUNT(*)::int AS total,
-             (COUNT(*) FILTER (WHERE status_code >= 400))::int AS errors,
-             ROUND(AVG(response_time_ms)::numeric, 1)::float AS avg_ms
-      FROM request_logs GROUP BY method, route ORDER BY avg_ms DESC
-    `);
-    res.json(rows);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).json({ error: "stats failed" });
-  }
-});
+
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "256kb" }));
+
+  const requireAuth = createAuthMiddleware(tokenSecret);
+  app.use("/v1/auth", createAuthRouter({ db, tokenSecret }));
+  app.use("/v1/projects", requireAuth, createProjectRouter(db));
+
+  app.post("/v1/ingest", createIngestAuthentication(db), async (req, res) => {
+    const logs = req.body;
+    if (!validRequestLogs(logs)) return res.status(400).json({ error: "bad_data" });
+
+    try {
+      await db.query(
+        `INSERT INTO request_logs (project_id, method, route, status_code, response_time_ms, created_at, ip)
+         SELECT $1, m, r, s, t, COALESCE(a, now()), i
+         FROM unnest($2::text[], $3::text[], $4::int[], $5::double precision[], $6::timestamptz[], $7::text[])
+           AS x(m, r, s, t, a, i)`,
+        [req.ingestProjectId, logs.map((log) => log.method), logs.map((log) => log.route),
+          logs.map((log) => log.status), logs.map((log) => log.ms), logs.map((log) => log.at ?? null),
+          logs.map((log) => log.ip ?? null)],
+      );
+      return res.sendStatus(202);
+    } catch {
+      return res.status(500).json({ error: "internal_error" });
+    }
+  });
+
+  app.get("/stats", requireAuth, async (req, res) => {
+    const result = await getProjectStats(db, req.auth.id, req.query.project_id);
+    return res.status(result.status).json(result.body);
+  });
+
+  app.use((error, _req, res, next) => {
+    if (res.headersSent) return next(error);
+    if (error?.type === "entity.too.large") return res.status(413).json({ error: "payload_too_large" });
+    if (error?.type === "entity.parse.failed") return res.status(400).json({ error: "invalid_json" });
+    return res.status(500).json({ error: "internal_error" });
+  });
+
+  return app;
+}
 
 export function startMonitor(port = 4000, host = "127.0.0.1") {
+  const app = createMonitorApp();
   const server = app.listen(port, host, () => {
     const address = server.address();
     const actualPort = address && typeof address === "object" ? address.port : port;
