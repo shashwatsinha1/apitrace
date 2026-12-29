@@ -1,0 +1,401 @@
+import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { existsSync } from "node:fs";
+import test from "node:test";
+import express from "express";
+import { apiTracker } from "api-monitor-sdk";
+
+const require = createRequire(import.meta.url);
+const okResponse = () => ({ ok: true, status: 202 });
+
+function withFetch(mock, callback) {
+  const original = globalThis.fetch;
+  globalThis.fetch = mock;
+  return Promise.resolve()
+    .then(callback)
+    .finally(() => {
+      globalThis.fetch = original;
+    });
+}
+
+function record(middleware, { path = "/work", method = "GET", route = "/work", baseUrl = "", ip = "127.0.0.1", status = 200, ms = 1 } = {}) {
+  const res = new EventEmitter();
+  res.statusCode = status;
+  const req = {
+    path,
+    method,
+    route: route === undefined ? undefined : { path: route },
+    baseUrl,
+    ip,
+    socket: { remoteAddress: ip },
+  };
+  let nextCalled = false;
+  middleware(req, res, () => { nextCalled = true; });
+  res.emit("finish");
+  return nextCalled;
+}
+
+async function waitFor(predicate, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(predicate(), "condition did not become true before timeout");
+}
+
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return server.address().port;
+}
+
+async function close(server) {
+  if (!server.listening) return;
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+}
+
+test("middleware measures duration and captures mounted Express route patterns", async () => {
+  const received = [];
+  const backend = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push(...JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    res.writeHead(202).end();
+  });
+  const backendPort = await listen(backend);
+  const app = express();
+  const middleware = apiTracker({ apiKey: "test-key", trackerUrl: `http://127.0.0.1:${backendPort}`, batchSize: 1 });
+  const router = express.Router();
+  app.use(middleware);
+  router.get("/users/:id", async (_req, res) => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    res.json({ ok: true });
+  });
+  app.use("/api", router);
+  const appServer = app.listen(0, "127.0.0.1");
+  await once(appServer, "listening");
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${appServer.address().port}/api/users/42`);
+    assert.equal(response.status, 200);
+    await waitFor(() => received.length === 1);
+    assert.equal(received[0].route, "/api/users/:id");
+    assert.equal(received[0].method, "GET");
+    assert.equal(received[0].status, 200);
+    assert.ok(received[0].ms >= 15, `expected duration >= 15ms, received ${received[0].ms}`);
+    assert.equal(typeof received[0].at, "string");
+    assert.match(received[0].ip, /^127\.0\.0\.1$/);
+  } finally {
+    await middleware.shutdown();
+    await close(appServer);
+    await close(backend);
+  }
+});
+
+test("flushes immediately at the configured batch size and avoids overlapping requests", async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  await withFetch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return okResponse();
+  }, async () => {
+    let requests = 0;
+    const original = globalThis.fetch;
+    globalThis.fetch = async (...args) => {
+      requests += 1;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try { return await original(...args); } finally { inFlight -= 1; }
+    };
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 2, flushIntervalMs: 60_000 });
+    try {
+      record(middleware);
+      record(middleware);
+      record(middleware);
+      record(middleware);
+      await waitFor(() => requests >= 1);
+      await middleware.flush();
+      assert.equal(requests, 2);
+      assert.equal(maxInFlight, 1);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("periodically flushes batches smaller than batchSize", async () => {
+  let requests = 0;
+  await withFetch(async () => { requests += 1; return okResponse(); }, async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 10, flushIntervalMs: 20 });
+    try {
+      record(middleware);
+      await waitFor(() => requests === 1);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("retries failed requests with bounded exponential backoff", async () => {
+  let attempts = 0;
+  await withFetch(async () => {
+    attempts += 1;
+    return attempts < 3 ? { ok: false, status: 503 } : okResponse();
+  }, async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    try {
+      record(middleware);
+      await waitFor(() => attempts === 3);
+      assert.equal(attempts, 3);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("caps the queue at 1000 and drops the oldest queued record", async () => {
+  let releaseFirst;
+  const payloads = [];
+  await withFetch(async (_url, init) => {
+    payloads.push(JSON.parse(init.body));
+    if (payloads.length === 1) {
+      return new Promise((resolve) => { releaseFirst = () => resolve(okResponse()); });
+    }
+    return okResponse();
+  }, async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 2, flushIntervalMs: 60_000 });
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+      record(middleware, { ms: 0 });
+      record(middleware, { ms: 1 });
+      await waitFor(() => typeof releaseFirst === "function");
+      for (let ms = 0; ms < 1001; ms += 1) record(middleware, { path: `/queued/${ms}`, route: `/queued/${ms}` });
+      releaseFirst();
+      await waitFor(() => payloads.length >= 2);
+      assert.equal(payloads[0].length, 2);
+      assert.equal(payloads[1].length, 2);
+      assert.equal(payloads[1][0].route, "/queued/1");
+    } finally {
+      console.warn = originalWarn;
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("shutdown flushes records below the batch threshold", async () => {
+  let sent = 0;
+  await withFetch(async (_url, init) => { sent += JSON.parse(init.body).length; return okResponse(); }, async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 50 });
+    record(middleware);
+    await middleware.shutdown();
+    assert.equal(sent, 1);
+  });
+});
+
+test("beforeExit triggers a final flush", async () => {
+  let received = 0;
+  const backend = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume body */ }
+    received += 1;
+    res.writeHead(202).end();
+  });
+  const port = await listen(backend);
+  const moduleUrl = new URL("../dist/esm/index.js", import.meta.url).href;
+  const source = `
+    import { apiTracker } from ${JSON.stringify(moduleUrl)};
+    import { EventEmitter } from "node:events";
+    const middleware = apiTracker({ apiKey: "child", trackerUrl: "http://127.0.0.1:${port}", batchSize: 50 });
+    const res = new EventEmitter(); res.statusCode = 200;
+    middleware({ path: "/before-exit", method: "GET", route: { path: "/before-exit" }, baseUrl: "", ip: "127.0.0.1", socket: { remoteAddress: "127.0.0.1" } }, res, () => {});
+    res.emit("finish");
+  `;
+  try {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], { stdio: "ignore" });
+    const [code, signal] = await once(child, "close");
+    assert.equal(code, 0, `child ended with signal ${signal}`);
+    assert.equal(received, 1);
+  } finally {
+    await close(backend);
+  }
+});
+
+test("a slow backend does not block the middleware or Express next()", async () => {
+  let release;
+  await withFetch(() => new Promise((resolve) => { release = resolve; }), async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    try {
+      assert.equal(record(middleware), true);
+      await waitFor(() => typeof release === "function");
+      release(okResponse());
+      await middleware.shutdown();
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("a backend request that exceeds the 3-second timeout is aborted and retried", async () => {
+  let attempts = 0;
+  let aborts = 0;
+  await withFetch((_url, { signal }) => {
+    attempts += 1;
+    if (attempts > 1) return Promise.resolve(okResponse());
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        aborts += 1;
+        reject(signal.reason);
+      }, { once: true });
+    });
+  }, async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    try {
+      assert.equal(record(middleware), true);
+      await waitFor(() => attempts === 2, 5000);
+      assert.equal(aborts, 1);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("failed backend requests are retried and explicitly dropped after exhaustion", async () => {
+  let attempts = 0;
+  let errors = 0;
+  await withFetch(async () => { attempts += 1; throw new Error("backend unavailable"); }, async () => {
+    const originalError = console.error;
+    console.error = () => { errors += 1; };
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    try {
+      record(middleware);
+      await waitFor(() => errors > 0);
+      assert.equal(attempts, 3);
+      assert.equal(errors, 1);
+    } finally {
+      console.error = originalError;
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("API keys are not included in SDK failure logs", async () => {
+  const apiKey = "never-log-this-api-key";
+  const output = [];
+  await withFetch(async () => { throw new Error("connection refused"); }, async () => {
+    const originalError = console.error;
+    console.error = (...values) => { output.push(values.join(" ")); };
+    const middleware = apiTracker({ apiKey, batchSize: 1 });
+    try {
+      record(middleware);
+      await waitFor(() => output.length > 0);
+      assert.equal(output.some((line) => line.includes(apiKey)), false);
+    } finally {
+      console.error = originalError;
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("ignorePaths, maskIp, and enabled options are honored", async () => {
+  let payload;
+  await withFetch(async (_url, init) => { payload = JSON.parse(init.body); return okResponse(); }, async () => {
+    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1, ignorePaths: ["/health"], maskIp: true });
+    try {
+      record(middleware, { path: "/health/ready", ms: 1 });
+      record(middleware, { path: "/work", ip: "192.168.10.55", ms: 2 });
+      await waitFor(() => payload);
+      assert.equal(payload.length, 1);
+      assert.equal(payload[0].ip, "192.168.10.0");
+    } finally {
+      await middleware.shutdown();
+    }
+
+    let disabledRequests = 0;
+    const disabled = apiTracker({ apiKey: "test-key", enabled: false });
+    await withFetch(async () => { disabledRequests += 1; return okResponse(); }, async () => {
+      assert.equal(record(disabled), true);
+      await disabled.shutdown();
+      assert.equal(disabledRequests, 0);
+    });
+  });
+});
+
+test("SIGTERM makes a final bounded flush and then preserves Node termination", async () => {
+  let received = 0;
+  const backend = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume body */ }
+    received += 1;
+    res.writeHead(202).end();
+  });
+  const port = await listen(backend);
+  const moduleUrl = new URL("../dist/esm/index.js", import.meta.url).href;
+  const source = `
+    import { apiTracker } from ${JSON.stringify(moduleUrl)};
+    import { EventEmitter } from "node:events";
+    const middleware = apiTracker({ apiKey: "child", trackerUrl: "http://127.0.0.1:${port}", batchSize: 1 });
+    const res = new EventEmitter(); res.statusCode = 200;
+    middleware({ path: "/sigterm", method: "GET", route: { path: "/sigterm" }, baseUrl: "", ip: "127.0.0.1", socket: { remoteAddress: "127.0.0.1" } }, res, () => {});
+    res.emit("finish");
+    process.emit("SIGTERM");
+  `;
+
+  try {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], { stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const [code, signal] = await once(child, "close");
+    if (process.platform === "win32") {
+      assert.equal(signal === "SIGTERM" || code === 1, true, stderr);
+    } else {
+      assert.equal(code, null, stderr);
+      assert.equal(signal, "SIGTERM");
+    }
+    assert.equal(received, 1);
+  } finally {
+    await close(backend);
+  }
+});
+
+test("SIGTERM flush does not duplicate a host one-time signal handler", async () => {
+  let received = 0;
+  const backend = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume body */ }
+    received += 1;
+    res.writeHead(202).end();
+  });
+  const port = await listen(backend);
+  const moduleUrl = new URL("../dist/esm/index.js", import.meta.url).href;
+  const source = `
+    import { EventEmitter } from "node:events";
+    let signalCalls = 0;
+    process.once("SIGTERM", () => { signalCalls += 1; setTimeout(() => process.exit(signalCalls === 1 ? 0 : 2), 250); });
+    const { apiTracker } = await import(${JSON.stringify(moduleUrl)});
+    const middleware = apiTracker({ apiKey: "child", trackerUrl: "http://127.0.0.1:${port}", batchSize: 1 });
+    const res = new EventEmitter(); res.statusCode = 200;
+    middleware({ path: "/sigterm-host-handler", method: "GET", route: { path: "/sigterm-host-handler" }, baseUrl: "", ip: "127.0.0.1", socket: { remoteAddress: "127.0.0.1" } }, res, () => {});
+    res.emit("finish");
+    process.emit("SIGTERM");
+  `;
+
+  try {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], { stdio: "ignore" });
+    const [code, signal] = await once(child, "close");
+    assert.equal(code, 0, `child ended with signal ${signal}`);
+    assert.equal(received, 1);
+  } finally {
+    await close(backend);
+  }
+});
+
+test("package provides both ESM and CommonJS entry points", () => {
+  const cjs = require("api-monitor-sdk");
+  assert.equal(typeof cjs.apiTracker, "function");
+  assert.equal(typeof apiTracker, "function");
+  assert.equal(existsSync(new URL("../dist/esm/index.d.ts", import.meta.url)), true);
+  assert.equal(existsSync(new URL("../dist/cjs/index.d.ts", import.meta.url)), true);
+});
