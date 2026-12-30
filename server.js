@@ -6,6 +6,7 @@ import { createAlertEvaluator, createAlertRouter } from "./lib/alerts.js";
 import { readApiKeyPrefix, verifyProjectApiKey } from "./lib/api-keys.js";
 import { consumeRateLimit, hashRateLimitKey } from "./lib/rate-limit.js";
 import { createProjectRouter, getProjectStats } from "./lib/projects.js";
+import { createRequestLogRetentionJob } from "./lib/request-log-retention.js";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 pool.on("error", (error) => console.error("Database pool error:", error.code ?? "unknown"));
@@ -124,13 +125,18 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
 export function startMonitor(port = Number(process.env.PORT) || 4000, host = process.env.HOST || "0.0.0.0") {
   const app = createMonitorApp();
   const alertEvaluator = createAlertEvaluator(pool);
+  const retentionJob = createRequestLogRetentionJob(pool);
   alertEvaluator.start(60_000);
+  void retentionJob.start();
   const server = app.listen(port, host, () => {
     const address = server.address();
     const actualPort = address && typeof address === "object" ? address.port : port;
     console.log(`Monitor: http://${host}:${actualPort}`);
   });
-  server.once("close", () => alertEvaluator.stop());
+  server.once("close", () => {
+    alertEvaluator.stop();
+    retentionJob.stop();
+  });
   return server;
 }
 
