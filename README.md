@@ -2,6 +2,17 @@
 
 ApiTrace is an API monitoring dashboard and Express SDK. The dashboard is live at [apitrace.vercel.app](https://apitrace.vercel.app); its backend runs separately on Render. The SDK is the `apitrace-sdk` workspace in this repository and is published independently.
 
+
+## Screenshots
+
+### Why is it slow?
+![Why is it slow](docs/why-slow.png)
+
+### Overview
+![Overview](docs/overview.png)
+
+### Requests
+![Requests](docs/requests.png)
 ## Run locally
 
 Use Node.js 20 or later and PostgreSQL. Copy `.env.example` to `.env`, set `DATABASE_URL` and a random `AUTH_TOKEN_SECRET` of at least 32 bytes, then run:
