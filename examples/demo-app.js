@@ -15,6 +15,11 @@ app.use(apiTracker({
 
 app.get("/users/:id", (req, res) => res.json({ id: req.params.id }));
 app.get("/slow", (_req, res) => setTimeout(() => res.send("done"), 2000));
+app.get("/variable", (req, res) => {
+  const requestedMs = typeof req.query.ms === "string" ? Number(req.query.ms) : 50;
+  const delayMs = Number.isFinite(requestedMs) ? Math.min(3000, Math.max(0, requestedMs)) : 50;
+  setTimeout(() => res.json({ waited_ms: delayMs }), delayMs);
+});
 app.get("/error", (_req, res) => res.status(500).json({ error: "demo_error" }));
 
 app.listen(3000, "127.0.0.1", () => {

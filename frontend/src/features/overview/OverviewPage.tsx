@@ -11,6 +11,7 @@ import { ApiError } from '@/lib/api-client'
 import { endpointsApi, type EndpointMetrics } from '@/features/endpoints/endpoints-api'
 import { requestsApi, type RequestLog } from '@/features/requests/requests-api'
 import { overviewApi, type ProjectOverview } from './overview-api'
+import { whySlowApi, type WhySlowResponse } from './why-slow-api'
 import {
   Area,
   CartesianGrid,
@@ -54,6 +55,7 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
       if (!accessToken) return
       setLoading(true)
       setError(null)
+      setData(null)
       try {
         const response = await overviewApi.get(accessToken, projectId)
         if (active) setData(response)
@@ -126,6 +128,7 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
       <div className="mt-5 border-t border-border pt-5">
         <EndpointLatencyBars endpoints={endpoints} loading={endpointLoading} error={endpointError} range={range} onRetry={() => setRetryCount((count) => count + 1)} />
       </div>
+      <div className="mt-5 border-t border-border pt-5"><WhySlowPanel projectId={projectId} range={range} /></div>
     </div> : <div id="logs-panel" role="tabpanel" aria-labelledby="logs-tab" className="p-4 sm:p-5"><LiveLogs projectId={projectId} /></div>}
   </Card>
 }
@@ -257,4 +260,44 @@ function LiveLogs({ projectId }: { projectId: string }) {
   return <section><div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Live Logs</h2><p className="mt-1 text-[11px] text-slate-500">Latest requests received by this project</p></div><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Refresh</Button></div>
     {loading && requests.length === 0 ? <LoadingState label="Loading recent requests…" /> : error && requests.length === 0 ? <div><ErrorState title="Request logs unavailable" description={error} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : requests.length === 0 ? <EmptyState title="No requests yet" description="Recent requests will appear here when the project receives traffic." /> : <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-[10px]"><thead><tr className="border-b border-border text-[9px] uppercase tracking-[0.08em] text-slate-500"><th className="px-2 py-2 font-medium">Time</th><th className="px-2 py-2 font-medium">Method</th><th className="px-2 py-2 font-medium">Endpoint</th><th className="px-2 py-2 font-medium">Status</th><th className="px-2 py-2 text-right font-medium">Latency</th></tr></thead><tbody>{requests.slice(0, 12).map((request) => <tr key={request.id} className="border-b border-border/70 last:border-0"><td className="whitespace-nowrap px-2 py-2.5 text-slate-500">{new Date(request.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td><td className="px-2 py-2.5"><MethodBadge method={request.method} /></td><td className="max-w-[280px] truncate px-2 py-2.5 font-mono text-slate-300">{request.route}</td><td className="px-2 py-2.5"><StatusBadge status={request.status_code >= 500 ? 'critical' : request.status_code >= 400 ? 'warning' : 'healthy'} label={String(request.status_code)} /></td><td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-300">{request.response_time_ms.toFixed(1)} ms</td></tr>)}</tbody></table></div>}
   </section>
+}
+
+function WhySlowPanel({ projectId, range }: { projectId: string; range: TimeRange }) {
+  const { accessToken } = useAuth()
+  const [data, setData] = useState<WhySlowResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(async () => {
+      if (!accessToken) return
+      setLoading(true)
+      setError(null)
+      setData(null)
+      try {
+        const response = await whySlowApi.get(accessToken, projectId, range)
+        if (active) setData(response)
+      } catch (cause) {
+        if (active) setError(getErrorMessage(cause, 'endpoint comparison'))
+      } finally {
+        if (active) setLoading(false)
+      }
+    })
+    return () => { active = false }
+  }, [accessToken, projectId, range, retryCount])
+
+  return <Card className="p-4 sm:p-5">
+    <div className="mb-4"><h2 className="text-sm font-semibold">Why is it slow?</h2><p className="mt-1 text-[11px] leading-5 text-slate-500">Observed changes in p95 latency and error rate for {range.toLowerCase()}, compared with the previous window of the same length.</p></div>
+    {loading && !data ? <LoadingState label="Comparing endpoint windows…" /> : error && !data ? <div><ErrorState title="Endpoint comparison unavailable" description={error} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : !data ? null : data.eligible_endpoint_count === 0 ? <div className="rounded-md border border-border bg-muted/45 px-4 py-4"><h3 className="text-xs font-semibold text-foreground">Not enough data yet</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">An endpoint needs at least 10 requests in both the selected range and the previous range before it can be compared.</p></div> : data.slower_endpoints.length === 0 ? <div className="rounded-md border border-border bg-muted/45 px-4 py-4"><h3 className="text-xs font-semibold text-foreground">Nothing got slower</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">No endpoint had a p95 increase of at least 30% and 100 ms in this comparison.</p></div> : <div className="space-y-3">{data.slower_endpoints.map((endpoint) => <article key={`${endpoint.method}:${endpoint.route}`} className="rounded-md border border-border bg-muted/45 p-3 sm:p-4">
+      <div className="flex flex-wrap items-center gap-2"><MethodBadge method={endpoint.method} /><span className="min-w-0 truncate font-mono text-[11px] text-slate-200">{endpoint.route}</span></div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">P95 latency</p><p className="mt-1 text-xs font-semibold tabular-nums text-foreground">{endpoint.p95_before_ms.toFixed(1)} ms <span className="text-slate-500">→</span> {endpoint.p95_now_ms.toFixed(1)} ms</p><p className="mt-0.5 text-[10px] text-brand">+{endpoint.p95_change_percent.toFixed(1)}%</p></div>
+        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Rise started</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.rise_started_at ? new Date(endpoint.rise_started_at).toLocaleString() : 'No time bucket crossed the threshold'}</p></div>
+        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Error rate</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.errors_also_rose ? 'Also rose' : 'Did not rise'}</p><p className="mt-0.5 text-[10px] tabular-nums text-slate-500">{endpoint.error_rate_before.toFixed(2)}% → {endpoint.error_rate_now.toFixed(2)}%</p></div>
+      </div>
+      <p className="mt-3 border-t border-border/70 pt-2 text-[9px] text-slate-500">{endpoint.request_count_before.toLocaleString()} requests before · {endpoint.request_count_now.toLocaleString()} requests now</p>
+    </article>)}</div>}
+  </Card>
 }
