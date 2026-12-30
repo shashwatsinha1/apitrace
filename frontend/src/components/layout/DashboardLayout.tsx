@@ -4,9 +4,9 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 
 export function DashboardLayout() {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(true)
   const [mobileOpen, setMobileOpen] = useState(false)
-  return <div className="min-h-screen bg-[#f5f7fa] text-slate-900">
+  return <div className="min-h-screen bg-background text-foreground">
     <Sidebar collapsed={collapsed} mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
     <div className={`min-h-screen transition-[padding] duration-200 ${collapsed ? 'lg:pl-[76px]' : 'lg:pl-[248px]'}`}>
       <Topbar onMenu={() => setMobileOpen(true)} onCollapse={() => setCollapsed((value) => !value)} collapsed={collapsed} />

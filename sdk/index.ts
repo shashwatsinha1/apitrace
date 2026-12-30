@@ -43,7 +43,7 @@ interface TrackerState {
 
 function report(level: "warn" | "error", message: string): void {
   try {
-    console[level](`[api-monitor-sdk] ${message}`);
+    console[level](`[apitrace-sdk] ${message}`);
   } catch {
     // Logging must never affect the host application.
   }

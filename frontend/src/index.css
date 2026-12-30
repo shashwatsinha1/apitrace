@@ -10,6 +10,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -19,31 +20,42 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --color-sidebar: var(--sidebar);
-  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --color-brand: var(--brand);
+  --color-violet: var(--violet);
+  --font-sans: "Outfit", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
 
 :root {
-  color-scheme: light;
-  --background: #f6f8fb;
-  --foreground: #182235;
-  --card: #ffffff;
-  --card-foreground: #182235;
-  --muted: #f1f4f8;
-  --muted-foreground: #728096;
-  --border: #e5eaf1;
-  --input: #dbe2ec;
-  --primary: #3269e8;
-  --primary-foreground: #ffffff;
-  --secondary: #eef3fb;
-  --secondary-foreground: #34445e;
-  --accent: #eaf0ff;
-  --accent-foreground: #2859c5;
-  --success: #16845b;
-  --warning: #b66b0e;
-  --danger: #ca4f59;
-  --sidebar: #0d1728;
-  font-family: "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  color-scheme: dark;
+  --background: #000000;
+  --foreground: #E5EDF8;
+  --card: #070B14;
+  --card-foreground: #E5EDF8;
+  --muted: #0A111C;
+  --muted-foreground: #8F9AAC;
+  --border: #1A2433;
+  --input: #263347;
+  --primary: #14B8A6;
+  --primary-hover: #0F9F92;
+  --primary-foreground: #05201D;
+  --secondary: #1B2940;
+  --secondary-foreground: #DCE6F4;
+  --accent: #27203F;
+  --accent-foreground: #C4B5FD;
+  --success: #34D399;
+  --warning: #FDE047;
+  --chart-amber: #FBBF24;
+  --danger: #FB7185;
+  --sidebar: #000000;
+  --brand: #14B8A6;
+  --violet: #A78BFA;
+  --text-primary: #E5EDF8;
+  --text-secondary: #C2CFDF;
+  --text-muted: #8F9AAC;
+  --surface-hover: #111A28;
+  --grid-line: #1A2433;
+  font-family: "Outfit", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -65,18 +77,43 @@ body {
 }
 
 button, input, select { font: inherit; }
-
 button { cursor: pointer; }
-
 button:disabled { cursor: not-allowed; }
 
-::selection { background: #c9d9ff; color: #173d94; }
+::selection { background: color-mix(in srgb, var(--brand) 36%, transparent); color: var(--text-primary); }
 
-.chart-grid line { stroke: #edf1f6; stroke-width: 1; }
-.chart-line { fill: none; stroke: #3d73ed; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.chart-grid line { stroke: var(--grid-line); stroke-width: 1; }
+.chart-line { fill: none; stroke: var(--brand); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .chart-area { fill: url(#volume-fill); }
-.chart-point { fill: #fff; stroke: #3d73ed; stroke-width: 2; }
-.donut-track { stroke: #e9edf3; }
+.chart-point { fill: var(--card); stroke: var(--brand); stroke-width: 2; }
+.donut-track { stroke: var(--border); }
+.trace-grid {
+  background-image: radial-gradient(color-mix(in srgb, var(--text-muted) 20%, transparent) 0.8px, transparent 0.8px);
+  background-size: 20px 20px;
+}
+
+/* Keep the existing utility-based UI readable against the dark theme. */
+.bg-white { background-color: var(--card); }
+.bg-slate-50, .bg-slate-100 { background-color: var(--muted); }
+.border-slate-100, .border-slate-200, .border-slate-200\/80 { border-color: var(--border); }
+.text-slate-950, .text-slate-900, .text-slate-800 { color: var(--text-primary); }
+.text-slate-700, .text-slate-600 { color: var(--text-secondary); }
+.text-slate-500, .text-slate-400 { color: var(--text-muted); }
+.text-slate-300 { color: var(--text-secondary); }
+.bg-blue-50 { background-color: color-mix(in srgb, var(--brand) 13%, var(--card)); }
+.text-blue-600, .text-blue-700, .text-blue-800 { color: var(--brand); }
+.bg-indigo-50 { background-color: color-mix(in srgb, var(--violet) 13%, var(--card)); }
+.text-indigo-600, .text-indigo-700, .text-indigo-800 { color: var(--violet); }
+.bg-emerald-50 { background-color: color-mix(in srgb, var(--success) 12%, var(--card)); }
+.text-emerald-700, .text-emerald-800 { color: var(--success); }
+.border-emerald-100 { border-color: color-mix(in srgb, var(--success) 32%, var(--border)); }
+.bg-amber-50 { background-color: color-mix(in srgb, var(--warning) 12%, var(--card)); }
+.text-amber-700, .text-amber-800, .text-amber-900 { color: var(--warning); }
+.border-amber-200 { border-color: color-mix(in srgb, var(--warning) 32%, var(--border)); }
+.bg-rose-50, .bg-red-50 { background-color: color-mix(in srgb, var(--danger) 12%, var(--card)); }
+.text-rose-700, .text-rose-800, .text-red-700 { color: var(--danger); }
+.border-rose-100, .border-red-200 { border-color: color-mix(in srgb, var(--danger) 32%, var(--border)); }
+.hover\:bg-slate-50:hover, .hover\:bg-slate-100:hover { background-color: var(--surface-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

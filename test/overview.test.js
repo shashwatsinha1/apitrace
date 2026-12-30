@@ -17,7 +17,7 @@ const db = {
       return { rows: [{ total_requests: 25, error_count: 2, error_rate: 8, average_latency_ms: 42.4 }] };
     }
     if (sql.includes("WITH hours AS")) {
-      return { rows: Array.from({ length: 24 }, (_, index) => ({ hour: new Date(Date.UTC(2026, 0, 1, index)).toISOString(), total: index })) };
+      return { rows: Array.from({ length: 24 }, (_, index) => ({ hour: new Date(Date.UTC(2026, 0, 1, index)).toISOString(), total: index, errors: index % 5 })) };
     }
     if (sql.includes("LIMIT 10")) {
       return { rows: [{ method: "POST", route: "/checkout", total: 4, errors: 1, avg_ms: 120.5 }] };
@@ -52,6 +52,7 @@ test("project overview is authenticated, ownership-scoped, and returns summary, 
   const body = await response.json();
   assert.deepEqual(body.summary, { total_requests: 25, error_count: 2, error_rate: 8, average_latency_ms: 42.4 });
   assert.equal(body.hourly_requests.length, 24);
+  assert.deepEqual(body.hourly_requests[5], { hour: new Date(Date.UTC(2026, 0, 1, 5)).toISOString(), total: 5, errors: 0 });
   assert.deepEqual(body.slowest_endpoints, [{ method: "POST", route: "/checkout", total: 4, errors: 1, avg_ms: 120.5 }]);
   assert.equal(requests.length, 4);
   assert.deepEqual(requests[0].values, [projectId, "1"]);

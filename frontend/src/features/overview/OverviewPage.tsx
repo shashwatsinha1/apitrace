@@ -1,75 +1,260 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Activity, AlertCircle, ArrowRight, Clock3, Gauge } from 'lucide-react'
-import { useNavigate } from 'react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { Activity, AlertCircle, Clock3, Gauge } from 'lucide-react'
 import { useAuth } from '@/app/auth-context'
-import { useWorkspaceUI } from '@/app/workspace-ui'
-import { DataTable, type DataColumn } from '@/components/data/DataTable'
+import { useWorkspaceUI, type TimeRange } from '@/app/workspace-ui'
 import { EmptyState, ErrorState, LoadingState } from '@/components/data/States'
 import { MetricCard } from '@/components/data/MetricCard'
-import { MethodBadge } from '@/components/data/StatusBadge'
-import { SectionHeader } from '@/components/data/SectionHeader'
+import { MethodBadge, StatusBadge } from '@/components/data/StatusBadge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { ApiError } from '@/lib/api-client'
+import { endpointsApi, type EndpointMetrics } from '@/features/endpoints/endpoints-api'
+import { requestsApi, type RequestLog } from '@/features/requests/requests-api'
 import { overviewApi, type ProjectOverview } from './overview-api'
+import {
+  Area,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  Line,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 
-function endpointColumns(): DataColumn<ProjectOverview['slowest_endpoints'][number]>[] {
-  return [
-    { key: 'endpoint', header: 'Endpoint', cell: (row) => <div className="flex items-center gap-2"><MethodBadge method={row.method} /><span className="font-mono text-[10px] text-slate-700">{row.route}</span></div> },
-    { key: 'requests', header: 'Requests', className: 'text-right', cell: (row) => <span className="tabular-nums">{row.total.toLocaleString()}</span> },
-    { key: 'errors', header: 'Errors', className: 'text-right', cell: (row) => <span className="tabular-nums">{row.errors.toLocaleString()}</span> },
-    { key: 'latency', header: 'Avg latency', className: 'text-right', cell: (row) => <span className="font-medium tabular-nums text-slate-700">{row.avg_ms.toFixed(1)} ms</span> },
-  ]
-}
+const distributionColors = ['var(--brand)', 'var(--violet)', 'var(--chart-amber)']
 
-function RequestVolume({ hourly }: { hourly: ProjectOverview['hourly_requests'] }) {
-  const peak = Math.max(0, ...hourly.map((item) => item.total))
-  return <Card className="h-full overflow-hidden"><CardHeader><div><h3 className="text-[12px] font-semibold tracking-tight">Request volume</h3><p className="mt-1 text-[10px] text-slate-500">Requests per hour · last 24 hours</p></div><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-700">Live data</span></CardHeader><CardContent><div className="relative h-[180px] rounded-md bg-slate-50/70 px-2 pb-6 pt-3"><div className="absolute inset-x-2 top-3 bottom-6 flex flex-col justify-between">{[1, 2, 3, 4].map((line) => <div key={line} className="border-t border-dashed border-slate-200" />)}</div><div className="relative flex h-full items-end gap-1">{hourly.map((item) => <div key={item.hour} className="group relative flex h-full min-w-0 flex-1 items-end" title={`${new Date(item.hour).toLocaleTimeString([], { hour: 'numeric' })}: ${item.total} requests`}><div className="w-full rounded-t-sm bg-blue-500/80 transition-colors group-hover:bg-blue-600" style={{ height: `${peak === 0 ? 0 : Math.max(2, (item.total / peak) * 100)}%` }} /></div>)}</div><div className="absolute inset-x-2 bottom-1 flex justify-between text-[8px] text-slate-400"><span>{hourly[0] ? new Date(hourly[0].hour).toLocaleTimeString([], { hour: 'numeric' }) : '24h ago'}</span><span>12 hours ago</span><span>Now</span></div></div><div className="mt-3 flex items-center justify-between text-[9px] text-slate-500"><span>Peak hour <b className="font-semibold text-slate-700">{peak.toLocaleString()} requests</b></span><span>Total <b className="font-semibold text-slate-700">{hourly.reduce((total, item) => total + item.total, 0).toLocaleString()}</b></span></div></CardContent></Card>
+function getErrorMessage(cause: unknown, subject: string) {
+  return cause instanceof ApiError && cause.code === 'network_error'
+    ? `Could not reach ${subject}. Check your connection and try again.`
+    : `Could not load ${subject}. Try again.`
 }
 
 export function OverviewPage() {
-  const { user } = useAuth()
-  const { projectId, projects, projectsLoading } = useWorkspaceUI()
-  const navigate = useNavigate()
+  const { projectId, projects, projectsLoading, timeRange } = useWorkspaceUI()
   const projectName = projects.find((project) => project.id === projectId)?.name
-  return <>
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-[19px] font-semibold tracking-[-0.035em]">Good morning, {user?.name.split(' ')[0]}</h2><p className="mt-1 text-[11px] text-slate-500">{projectName ? `Real request data for ${projectName}. Totals and latency cover all recorded requests.` : 'Real request data for the selected project.'}</p></div><Button variant="secondary" size="sm" onClick={() => navigate('/requests')}>View request log <ArrowRight className="size-3.5" /></Button></div>
-    {!projectId ? projectsLoading ? <LoadingState label="Loading projects…" /> : <Card><EmptyState title="No project selected" description="Create a project to see its request activity on the overview." /></Card> : <OverviewData key={projectId} projectId={projectId} navigateToRequests={() => navigate('/requests')} navigateToEndpoints={() => navigate('/endpoints')} />}
-  </>
+  return <div className="mx-auto w-full max-w-[1080px]">
+    {projectId ? <ProjectOverviewPage key={projectId} projectId={projectId} projectName={projectName ?? 'Selected project'} range={timeRange} /> : projectsLoading ? <LoadingState label="Loading projects…" /> : <Card><EmptyState title="No project selected" description="Create a project to see its request activity on the overview." /></Card>}
+  </div>
 }
 
-function OverviewData({ projectId, navigateToRequests, navigateToEndpoints }: { projectId: string; navigateToRequests: () => void; navigateToEndpoints: () => void }) {
+function ProjectOverviewPage({ projectId, projectName, range }: { projectId: string; projectName: string; range: TimeRange }) {
   const { accessToken } = useAuth()
   const [data, setData] = useState<ProjectOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const load = useCallback(async () => {
-    if (!accessToken) return
-    setLoading(true); setError(null)
-    try { setData(await overviewApi.get(accessToken, projectId)) }
-    catch (cause) {
-      setError(cause instanceof ApiError && cause.code === 'network_error' ? 'Could not reach the overview service. Check your connection and try again.' : 'Could not load overview data. Try again.')
-    } finally { setLoading(false) }
-  }, [accessToken, projectId])
+  const [retryCount, setRetryCount] = useState(0)
 
-  useEffect(() => { void Promise.resolve().then(load) }, [load])
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(async () => {
+      if (!accessToken) return
+      setLoading(true)
+      setError(null)
+      try {
+        const response = await overviewApi.get(accessToken, projectId)
+        if (active) setData(response)
+      } catch (cause) {
+        if (active) setError(getErrorMessage(cause, 'overview data'))
+      } finally {
+        if (active) setLoading(false)
+      }
+    })
+    return () => { active = false }
+  }, [accessToken, projectId, retryCount])
 
   if (loading && !data) return <LoadingState label="Loading project activity…" />
-  if (error && !data) return <Card><ErrorState title="Overview unavailable" description={error} /><div className="-mt-5 pb-4 text-center"><Button size="sm" variant="secondary" onClick={() => void load()}>Try again</Button></div></Card>
+  if (error && !data) return <Card><ErrorState title="Overview unavailable" description={error} /><div className="-mt-5 pb-4 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Try again</Button></div></Card>
   if (!data) return null
 
   const { summary } = data
   const metrics = [
-    { label: 'Total requests', value: summary.total_requests.toLocaleString(), icon: Activity, detail: 'All recorded requests' },
-    { label: 'Error rate', value: `${summary.error_rate.toFixed(2)}%`, icon: AlertCircle, detail: `${summary.error_count.toLocaleString()} errors` },
-    { label: 'Average latency', value: summary.average_latency_ms === null ? '—' : `${summary.average_latency_ms.toFixed(1)} ms`, icon: Clock3, detail: 'All recorded requests' },
-    { label: 'Slowest endpoint', value: data.slowest_endpoints[0] ? `${data.slowest_endpoints[0].avg_ms.toFixed(1)} ms` : '—', icon: Gauge, detail: data.slowest_endpoints[0] ? `${data.slowest_endpoints[0].method} ${data.slowest_endpoints[0].route}` : 'No endpoint data yet' },
+    { label: 'Total requests', value: summary.total_requests.toLocaleString(), icon: Activity, detail: 'All recorded requests', badge: 'Total' },
+    { label: 'Error rate', value: `${summary.error_rate.toFixed(2)}%`, icon: AlertCircle, detail: `${summary.error_count.toLocaleString()} errors`, badge: 'Errors' },
+    { label: 'Average latency', value: summary.average_latency_ms === null ? '—' : `${summary.average_latency_ms.toFixed(1)} ms`, icon: Clock3, detail: 'All recorded requests', badge: 'Average' },
+    { label: 'Slowest endpoint', value: data.slowest_endpoints[0] ? `${data.slowest_endpoints[0].avg_ms.toFixed(1)} ms` : '—', icon: Gauge, detail: data.slowest_endpoints[0] ? `${data.slowest_endpoints[0].method} ${data.slowest_endpoints[0].route}` : 'No endpoint data yet', badge: 'Slowest' },
   ]
+
   return <>
-    {error && <div className="mb-4 flex items-center justify-between rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert"><span>{error} Showing the last loaded data.</span><Button size="sm" variant="ghost" onClick={() => void load()}>Retry</Button></div>}
-    <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}</div>
-    <div className="mb-5"><RequestVolume hourly={data.hourly_requests} /></div>
-    <SectionHeader title="Slowest endpoints" description="Ranked by average response time across all recorded requests." action={<Button size="sm" variant="ghost" onClick={navigateToEndpoints}>All endpoints <ArrowRight className="size-3.5" /></Button>} />
-    <Card>{data.slowest_endpoints.length === 0 ? <EmptyState title="No endpoint data yet" description="Endpoint latency will appear here after this project receives requests." action={<Button size="sm" variant="secondary" onClick={navigateToRequests}>View request log</Button>} /> : <DataTable columns={endpointColumns()} rows={data.slowest_endpoints} rowKey={(row) => `${row.method}:${row.route}`} />}</Card>
+    <div className="mb-4 flex items-end justify-between gap-3"><p className="min-w-0 truncate text-xs text-slate-500">Real-time monitoring and insights for <span className="font-medium text-slate-300">{projectName}</span></p><span className="hidden shrink-0 text-[10px] text-slate-500 sm:inline">Totals across all recorded requests</span></div>
+    <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">{metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}</div>
+    {error && <div className="mb-3 flex items-center justify-between rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert"><span>{error} Showing the last loaded data.</span><Button size="sm" variant="ghost" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div>}
+    <AnalyticsPanel projectId={projectId} range={range} overview={data} />
   </>
+}
+
+function AnalyticsPanel({ projectId, range, overview }: { projectId: string; range: TimeRange; overview: ProjectOverview }) {
+  const { accessToken } = useAuth()
+  const [tab, setTab] = useState<'overview' | 'logs'>('overview')
+  const [endpoints, setEndpoints] = useState<EndpointMetrics[]>([])
+  const [endpointLoading, setEndpointLoading] = useState(true)
+  const [endpointError, setEndpointError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(async () => {
+      if (!accessToken) return
+      setEndpointLoading(true)
+      setEndpointError(null)
+      try {
+        const response = await endpointsApi.list(accessToken, projectId, range)
+        if (active) setEndpoints(response.endpoints)
+      } catch (cause) {
+        if (active) setEndpointError(getErrorMessage(cause, 'endpoint metrics'))
+      } finally {
+        if (active) setEndpointLoading(false)
+      }
+    })
+    return () => { active = false }
+  }, [accessToken, projectId, range, retryCount])
+
+  return <Card className="overflow-hidden">
+    <div role="tablist" aria-label="API analytics views" className="flex border-b border-border bg-card px-2 sm:px-4">
+      <button id="overview-tab" type="button" role="tab" aria-selected={tab === 'overview'} aria-controls="overview-panel" onClick={() => setTab('overview')} className={`relative px-4 py-3 text-xs font-semibold transition-colors ${tab === 'overview' ? 'text-foreground' : 'text-slate-500 hover:text-slate-300'}`}>Overview{tab === 'overview' && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}</button>
+      <button id="logs-tab" type="button" role="tab" aria-selected={tab === 'logs'} aria-controls="logs-panel" onClick={() => setTab('logs')} className={`relative px-4 py-3 text-xs font-semibold transition-colors ${tab === 'logs' ? 'text-foreground' : 'text-slate-500 hover:text-slate-300'}`}>Live Logs{tab === 'logs' && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}</button>
+    </div>
+    {tab === 'overview' ? <div id="overview-panel" role="tabpanel" aria-labelledby="overview-tab" className="p-4 sm:p-5">
+      <RequestVolume hourly={overview.hourly_requests} />
+      <div className="mt-5 grid gap-5 border-t border-border pt-5 lg:grid-cols-2">
+        {endpointLoading && endpoints.length === 0 ? <LoadingState label="Loading endpoint metrics…" /> : endpointError && endpoints.length === 0 ? <div><ErrorState title="Endpoint metrics unavailable" description={endpointError} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : <EndpointDistribution endpoints={endpoints} />}
+        {endpointLoading && endpoints.length === 0 ? <LoadingState label="Loading endpoint metrics…" /> : endpointError && endpoints.length === 0 ? null : <RequestsByEndpoint endpoints={endpoints} />}
+      </div>
+      <div className="mt-5 border-t border-border pt-5">
+        <EndpointLatencyBars endpoints={endpoints} loading={endpointLoading} error={endpointError} range={range} onRetry={() => setRetryCount((count) => count + 1)} />
+      </div>
+    </div> : <div id="logs-panel" role="tabpanel" aria-labelledby="logs-tab" className="p-4 sm:p-5"><LiveLogs projectId={projectId} /></div>}
+  </Card>
+}
+
+function RequestVolume({ hourly }: { hourly: ProjectOverview['hourly_requests'] }) {
+  const chartData = useMemo(() => hourly.map((item) => ({
+    hour: new Date(item.hour).toLocaleTimeString([], { hour: 'numeric' }),
+    requests: item.total,
+    errors: item.errors,
+  })), [hourly])
+  const peak = Math.max(0, ...hourly.map((item) => item.total))
+
+  return <section aria-label="Request volume">
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+      <div><h2 className="text-sm font-semibold tracking-tight">Request Volume</h2><p className="mt-1 text-[11px] text-slate-500">Requests and errors per hour · last 24 hours</p></div>
+      <div className="flex items-center gap-4 text-[10px] text-slate-400"><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-brand" />Requests</span><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-danger" />Errors</span></div>
+    </div>
+    {hourly.length === 0 ? <EmptyState title="No request volume yet" description="The chart will fill in as this project receives requests." /> : <div className="h-[270px] w-full sm:h-[310px]">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={chartData} margin={{ top: 10, right: 14, bottom: 15, left: 0 }}>
+          <defs><linearGradient id="request-volume-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--brand)" stopOpacity={0.28} /><stop offset="95%" stopColor="var(--brand)" stopOpacity={0.015} /></linearGradient></defs>
+          <CartesianGrid stroke="var(--grid-line)" strokeDasharray="3 5" vertical={false} />
+          <XAxis dataKey="hour" tick={{ fill: 'var(--text-muted)', fontSize: 10 }} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={25} label={{ value: 'Time', position: 'insideBottom', offset: -8, fill: 'var(--text-muted)', fontSize: 10 }} />
+          <YAxis allowDecimals={false} domain={[0, Math.max(1, peak)]} tick={{ fill: 'var(--text-muted)', fontSize: 10 }} tickLine={false} axisLine={false} width={38} label={{ value: 'Requests', angle: -90, position: 'insideLeft', fill: 'var(--text-muted)', fontSize: 10 }} />
+          <Tooltip content={<VolumeTooltip />} cursor={{ stroke: 'var(--border)', strokeDasharray: '3 4' }} />
+          <Area type="monotone" dataKey="requests" name="Requests" stroke="var(--brand)" strokeWidth={2.5} fill="url(#request-volume-fill)" dot={{ r: 2.7, fill: 'var(--brand)', strokeWidth: 0 }} activeDot={{ r: 5, stroke: 'var(--card)', strokeWidth: 2 }} />
+          <Line type="monotone" dataKey="errors" name="Errors" stroke="var(--danger)" strokeWidth={2.2} dot={{ r: 2.5, fill: 'var(--danger)', strokeWidth: 0 }} activeDot={{ r: 5, stroke: 'var(--card)', strokeWidth: 2 }} />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>}
+  </section>
+}
+
+function VolumeTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name: string; value: number; color: string }>; label?: string }) {
+  if (!active || !payload?.length) return null
+  return <div className="min-w-32 rounded-md border border-border bg-card px-3 py-2 shadow-xl">
+    <p className="mb-1.5 text-[10px] font-medium text-slate-400">{label}</p>
+    {payload.map((item) => <p key={item.name} className="flex items-center justify-between gap-4 text-[10px]"><span className="flex items-center gap-1.5 text-slate-300"><i className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />{item.name}</span><strong className="tabular-nums text-foreground">{item.value}</strong></p>)}
+  </div>
+}
+
+type DistributionItem = { name: string; method: string; route: string; request_count: number; color: string }
+
+function endpointDistribution(endpoints: EndpointMetrics[]): DistributionItem[] {
+  const sorted = endpoints.slice().sort((a, b) => b.request_count - a.request_count)
+  const top = sorted.slice(0, 5).map((endpoint, index) => ({
+    name: `${endpoint.method} ${endpoint.route}`,
+    method: endpoint.method,
+    route: endpoint.route,
+    request_count: endpoint.request_count,
+    color: distributionColors[index % distributionColors.length],
+  }))
+  const otherCount = sorted.slice(5).reduce((total, endpoint) => total + endpoint.request_count, 0)
+  if (otherCount > 0) top.push({ name: 'Other endpoints', method: '', route: 'Other endpoints', request_count: otherCount, color: 'var(--muted-foreground)' })
+  return top
+}
+
+function EndpointDistribution({ endpoints }: { endpoints: EndpointMetrics[] }) {
+  const data = endpointDistribution(endpoints)
+  if (data.length === 0) return <section><h2 className="mb-3 text-sm font-semibold">Endpoint Distribution</h2><EmptyState title="No endpoint data yet" description="Request distribution appears once this project receives traffic." /></section>
+  const total = data.reduce((sum, item) => sum + item.request_count, 0)
+  return <section>
+    <div className="mb-3"><h2 className="text-sm font-semibold">Endpoint Distribution</h2><p className="mt-1 text-[11px] text-slate-500">Share of requests · {total.toLocaleString()} total</p></div>
+    <div className="relative mx-auto h-[250px] max-w-[420px]">
+      <ResponsiveContainer width="100%" height="100%"><PieChart><Tooltip content={<DistributionTooltip />} /><Pie data={data} dataKey="request_count" nameKey="name" cx="50%" cy="50%" innerRadius="54%" outerRadius="76%" paddingAngle={2} stroke="var(--card)" strokeWidth={3} labelLine={false} label={({ percent }) => `${Math.round((percent ?? 0) * 100)}%`}>{data.map((item) => <Cell key={item.name} fill={item.color} />)}</Pie></PieChart></ResponsiveContainer>
+      <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="mt-1 text-center"><div className="text-2xl font-semibold tracking-tight">{total.toLocaleString()}</div><div className="text-[10px] text-slate-500">requests</div></div></div>
+    </div>
+  </section>
+}
+
+function DistributionTooltip({ active, payload }: { active?: boolean; payload?: Array<{ name: string; value: number; payload: { color: string } }> }) {
+  const item = payload?.[0]
+  if (!active || !item) return null
+  return <div className="rounded-md border border-border bg-card px-3 py-2 shadow-xl"><p className="text-[10px] text-slate-300">{item.name}</p><p className="mt-1 text-[10px] font-semibold text-foreground">{item.value.toLocaleString()} requests</p></div>
+}
+
+function RequestsByEndpoint({ endpoints }: { endpoints: EndpointMetrics[] }) {
+  const rows = endpointDistribution(endpoints)
+  const total = rows.reduce((sum, row) => sum + row.request_count, 0)
+  return <section>
+    <div className="mb-3"><h2 className="text-sm font-semibold">Requests by Endpoint</h2><p className="mt-1 text-[11px] text-slate-500">Ranked by request count · {total.toLocaleString()} total</p></div>
+    {rows.length === 0 ? <EmptyState title="No endpoint requests" description="Ranked endpoints appear when requests are recorded." /> : <ol className="space-y-2">
+      {rows.map((row, index) => <li key={row.name} className="flex items-center gap-3 rounded-md border border-border bg-muted/55 px-3 py-2.5">
+        <span className="w-4 text-right text-[10px] tabular-nums text-slate-500">{index + 1}</span><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: row.color }} /><div className="min-w-0 flex-1"><div className="truncate font-mono text-[10px] text-slate-300">{row.name}</div><div className="mt-0.5 text-[9px] text-slate-500">{total ? `${((row.request_count / total) * 100).toFixed(1)}% of requests` : '0% of requests'}</div></div><strong className="shrink-0 text-xs tabular-nums text-foreground">{row.request_count.toLocaleString()}</strong>
+      </li>)}
+    </ol>}
+  </section>
+}
+
+function EndpointLatencyBars({ endpoints, loading, error, range, onRetry }: { endpoints: EndpointMetrics[]; loading: boolean; error: string | null; range: TimeRange; onRetry: () => void }) {
+  const rows = endpoints.slice().sort((a, b) => b.p95_ms - a.p95_ms).slice(0, 6)
+  const maxLatency = Math.max(1, ...rows.map((item) => item.p95_ms))
+  return <section>
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Endpoint Latency</h2><p className="mt-1 text-[11px] text-slate-500">P50 and P95 · {range.toLowerCase()}</p></div><div className="flex gap-3 text-[10px] text-slate-400"><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-brand" />P50</span><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-violet" />P95</span></div></div>
+    {loading && rows.length === 0 ? <LoadingState label="Loading endpoint latency…" /> : error && rows.length === 0 ? <div><ErrorState title="Latency unavailable" description={error} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={onRetry}>Retry</Button></div></div> : rows.length === 0 ? <EmptyState title="No endpoint latency yet" description="Latency bars will appear when this project receives requests." /> : <div className="grid gap-3 sm:grid-cols-2">{rows.map((endpoint) => <div key={`${endpoint.method}:${endpoint.route}`} className="rounded-md border border-border bg-muted/45 p-3"><div className="mb-2 flex items-center gap-2"><MethodBadge method={endpoint.method} /><span className="min-w-0 truncate font-mono text-[10px] text-slate-300">{endpoint.route}</span></div><div className="space-y-2"><LatencyBar label="P50" value={endpoint.p50_ms} max={maxLatency} tone="brand" /><LatencyBar label="P95" value={endpoint.p95_ms} max={maxLatency} tone="violet" /></div></div>)}</div>}
+  </section>
+}
+
+function LatencyBar({ label, value, max, tone }: { label: string; value: number; max: number; tone: 'brand' | 'violet' }) {
+  const width = value === 0 ? 0 : Math.max(2, (value / max) * 100)
+  return <div className="grid grid-cols-[28px_minmax(0,1fr)_58px] items-center gap-2 text-[9px]"><span className="text-slate-500">{label}</span><div className="h-1.5 overflow-hidden rounded-full bg-background"><div className={`h-full rounded-full ${tone === 'brand' ? 'bg-brand' : 'bg-violet'}`} style={{ width: `${width}%` }} /></div><span className="text-right tabular-nums text-slate-400">{value.toFixed(1)} ms</span></div>
+}
+
+function LiveLogs({ projectId }: { projectId: string }) {
+  const { accessToken } = useAuth()
+  const [requests, setRequests] = useState<RequestLog[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(async () => {
+      if (!accessToken) return
+      setLoading(true)
+      setError(null)
+      try {
+        const response = await requestsApi.list(accessToken, projectId, { page: 1, method: '', status: '', route: '' })
+        if (active) setRequests(response.requests)
+      } catch (cause) {
+        if (active) setError(getErrorMessage(cause, 'request logs'))
+      } finally {
+        if (active) setLoading(false)
+      }
+    })
+    return () => { active = false }
+  }, [accessToken, projectId, retryCount])
+
+  return <section><div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Live Logs</h2><p className="mt-1 text-[11px] text-slate-500">Latest requests received by this project</p></div><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Refresh</Button></div>
+    {loading && requests.length === 0 ? <LoadingState label="Loading recent requests…" /> : error && requests.length === 0 ? <div><ErrorState title="Request logs unavailable" description={error} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : requests.length === 0 ? <EmptyState title="No requests yet" description="Recent requests will appear here when the project receives traffic." /> : <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-[10px]"><thead><tr className="border-b border-border text-[9px] uppercase tracking-[0.08em] text-slate-500"><th className="px-2 py-2 font-medium">Time</th><th className="px-2 py-2 font-medium">Method</th><th className="px-2 py-2 font-medium">Endpoint</th><th className="px-2 py-2 font-medium">Status</th><th className="px-2 py-2 text-right font-medium">Latency</th></tr></thead><tbody>{requests.slice(0, 12).map((request) => <tr key={request.id} className="border-b border-border/70 last:border-0"><td className="whitespace-nowrap px-2 py-2.5 text-slate-500">{new Date(request.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td><td className="px-2 py-2.5"><MethodBadge method={request.method} /></td><td className="max-w-[280px] truncate px-2 py-2.5 font-mono text-slate-300">{request.route}</td><td className="px-2 py-2.5"><StatusBadge status={request.status_code >= 500 ? 'critical' : request.status_code >= 400 ? 'warning' : 'healthy'} label={String(request.status_code)} /></td><td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-300">{request.response_time_ms.toFixed(1)} ms</td></tr>)}</tbody></table></div>}
+  </section>
 }

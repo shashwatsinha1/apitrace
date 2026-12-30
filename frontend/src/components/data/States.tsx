@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 
 export function EmptyState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
-  return <div className="grid min-h-48 place-items-center px-5 py-8 text-center"><div className="max-w-xs"><div className="mx-auto mb-3 grid size-9 place-items-center rounded-full bg-slate-100 text-slate-500"><Inbox className="size-4" /></div><h3 className="text-[12px] font-semibold text-slate-800">{title}</h3><p className="mt-1.5 text-[11px] leading-5 text-slate-500">{description}</p>{action && <div className="mt-4">{action}</div>}</div></div>
+  return <div className="trace-grid relative isolate grid min-h-56 place-items-center overflow-hidden px-5 py-9 text-center"><div className="relative max-w-md"><div className="mx-auto mb-3 grid size-9 place-items-center rounded-full bg-muted text-slate-500"><Inbox className="size-4" /></div><h2 className="mb-3 text-2xl font-bold leading-tight tracking-[-0.04em] text-foreground">Know what's slow before your users do</h2><h3 className="text-[12px] font-semibold text-slate-800">{title}</h3><p className="mt-1.5 text-[11px] leading-5 text-slate-500">{description}</p>{action && <div className="mt-4">{action}</div>}</div></div>
 }
 
 export function LoadingState({ label = 'Loading preview…' }: { label?: string }) {

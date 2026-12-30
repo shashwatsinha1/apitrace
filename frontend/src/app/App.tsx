@@ -9,6 +9,7 @@ import { OverviewPage } from '@/features/overview/OverviewPage'
 import { ProjectsPage } from '@/features/projects/ProjectsPage'
 import { RequestsPage } from '@/features/requests/RequestsPage'
 import { SettingsPage } from '@/features/settings/SettingsPage'
+import { LandingPage } from '@/features/landing/LandingPage'
 import { AuthProvider, GuestOnly, RequireAuth } from './auth'
 import { WorkspaceUIProvider } from './providers'
 
@@ -19,8 +20,8 @@ export function App() {
         <Routes>
           <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
           <Route path="/signup" element={<GuestOnly><SignupPage /></GuestOnly>} />
+          <Route path="/" element={<GuestOnly><LandingPage /></GuestOnly>} />
           <Route element={<RequireAuth><DashboardLayout /></RequireAuth>}>
-            <Route index element={<Navigate to="/overview" replace />} />
             <Route path="overview" element={<OverviewPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="endpoints" element={<EndpointsPage />} />

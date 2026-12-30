@@ -1,4 +1,4 @@
-# API Monitor
+# ApiTrace
 
 An Express monitoring SDK and PostgreSQL backend. The SDK batches request metrics and sends them to a project-scoped ingest endpoint. The backend supports user accounts, isolated projects, short-lived access tokens, and project API keys.
 
@@ -55,7 +55,7 @@ Register:
 ```bash
 curl -X POST http://127.0.0.1:4000/v1/auth/signup \
   -H "Content-Type: application/json" \
-  -d '{"name":"Ada","email":"ada@example.com","password":"correct horse battery staple"}'
+  -d '{"name":"<name>","email":"<email>","password":"<password>"}'
 ```
 
 Login and retain the returned `access_token` in your shell or application:
@@ -63,7 +63,7 @@ Login and retain the returned `access_token` in your shell or application:
 ```bash
 curl -X POST http://127.0.0.1:4000/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"ada@example.com","password":"correct horse battery staple"}'
+  -d '{"email":"<email>","password":"<password>"}'
 ```
 
 Send it as `Authorization: Bearer <token>` to protected endpoints. Passwords must contain at least 12 characters and at most 72 UTF-8 bytes.
@@ -72,7 +72,7 @@ Send it as `Authorization: Bearer <token>` to protected endpoints. Passwords mus
 curl -X POST http://127.0.0.1:4000/v1/projects \
   -H "Authorization: Bearer <access-token>" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Production API"}'
+  -d '{"name":"<project-name>"}'
 ```
 
 Use the returned project ID to create a project key:
@@ -118,7 +118,7 @@ Project queries always include the authenticated user ID. A project deletion cas
 
 ```js
 import express from "express";
-import { apiTracker } from "api-monitor-sdk";
+import { apiTracker } from "apitrace-sdk";
 
 const app = express();
 app.use(apiTracker({

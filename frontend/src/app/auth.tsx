@@ -7,8 +7,8 @@ import { authApi, type AuthUser, type LoginRequest } from '@/features/auth/auth-
 import { AuthContext, type AuthContextValue, type AuthStatus, useAuth } from './auth-context'
 import { getRouteAccess } from './route-access'
 
-const TOKEN_KEY = 'apideck.access-token'
-const EXPIRY_KEY = 'apideck.access-token-expires-at'
+const TOKEN_KEY = 'apitrace.access-token'
+const EXPIRY_KEY = 'apitrace.access-token-expires-at'
 
 function readStoredSession() {
   try {
@@ -150,5 +150,5 @@ export function GuestOnly({ children }: { children: ReactNode }) {
 }
 
 function SessionCheckError({ message, onRetry, onSignIn }: { message: string; onRetry: () => void; onSignIn: () => void }) {
-  return <main className="grid min-h-screen place-items-center bg-[#f5f7fa] px-4"><section className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-sm"><h1 className="text-base font-semibold text-slate-900">Session check unavailable</h1><p role="alert" className="mt-2 text-sm text-slate-600">{message}</p><div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={onSignIn}>Sign in</Button><Button onClick={onRetry}>Try again</Button></div></section></main>
+  return <main className="grid min-h-screen place-items-center bg-background px-4"><section className="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-sm"><h1 className="text-base font-semibold text-slate-900">Session check unavailable</h1><p role="alert" className="mt-2 text-sm text-slate-600">{message}</p><div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={onSignIn}>Sign in</Button><Button onClick={onRetry}>Try again</Button></div></section></main>
 }

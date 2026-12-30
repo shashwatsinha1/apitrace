@@ -1,5 +1,5 @@
 import express from "express";
-import { apiTracker } from "api-monitor-sdk";
+import { apiTracker } from "apitrace-sdk";
 
 const apiKey = process.env.MONITOR_API_KEY;
 if (typeof apiKey !== "string" || apiKey.trim() === "") {

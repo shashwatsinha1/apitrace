@@ -7,7 +7,7 @@ import { WorkspaceUIContext, type TimeRange, type WorkspaceUIContextValue } from
 export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
   const { accessToken, status } = useAuth()
   const [projectId, setProjectIdState] = useState(() => {
-    try { return window.localStorage.getItem('apideck.selected-project') ?? '' } catch { return '' }
+    try { return window.localStorage.getItem('apitrace.selected-project') ?? '' } catch { return '' }
   })
   const [projects, setProjects] = useState<Project[]>([])
   const [projectsLoading, setProjectsLoading] = useState(false)
@@ -17,7 +17,7 @@ export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
 
   const setProjectId = useCallback((id: string) => {
     setProjectIdState(id)
-    try { window.localStorage.setItem('apideck.selected-project', id) } catch { /* selection remains in memory */ }
+    try { window.localStorage.setItem('apitrace.selected-project', id) } catch { /* selection remains in memory */ }
   }, [])
 
   const reloadProjects = useCallback(async () => {
@@ -29,7 +29,7 @@ export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
       setProjects(response.projects)
       setProjectIdState((current) => {
         const next = response.projects.some((project) => project.id === current) ? current : response.projects[0]?.id ?? ''
-        try { if (next) window.localStorage.setItem('apideck.selected-project', next); else window.localStorage.removeItem('apideck.selected-project') } catch { /* selection remains in memory */ }
+        try { if (next) window.localStorage.setItem('apitrace.selected-project', next); else window.localStorage.removeItem('apitrace.selected-project') } catch { /* selection remains in memory */ }
         return next
       })
     } catch (error) {

@@ -1,5 +1,5 @@
 {
-  "name": "api-monitor-sdk",
+  "name": "apitrace-sdk",
   "version": "1.0.0",
   "description": "Small, non-blocking Express request monitoring SDK",
   "main": "./dist/cjs/index.js",

@@ -7,7 +7,7 @@ export interface ProjectOverview {
     error_rate: number
     average_latency_ms: number | null
   }
-  hourly_requests: Array<{ hour: string; total: number }>
+  hourly_requests: Array<{ hour: string; total: number; errors: number }>
   slowest_endpoints: Array<{ method: string; route: string; total: number; errors: number; avg_ms: number }>
 }
 

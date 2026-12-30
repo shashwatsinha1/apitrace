@@ -2,6 +2,7 @@ import { Activity, ArrowLeft, LockKeyhole } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, type Location } from 'react-router'
 import { useAuth } from '@/app/auth-context'
+import { BrandMark } from '@/components/brand/BrandMark'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -77,21 +78,21 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
 
   const fieldError = (field: keyof AuthFormErrors) => errors[field]
 
-  return <div className="min-h-screen bg-[#f5f7fa] px-4 py-8">
+  return <div className="trace-grid min-h-screen bg-background px-4 py-8">
     <div className="mx-auto flex max-w-[980px] items-center justify-between">
-      <Link to="/login" className="flex items-center gap-2 text-[15px] font-bold tracking-tight text-slate-900"><span className="grid size-7 place-items-center rounded-md bg-blue-600 text-white"><Activity className="size-4" /></span>ApiDeck</Link>
+      <Link to="/login" className="flex items-center gap-2 text-[15px] font-bold tracking-tight text-slate-900"><BrandMark className="size-7 text-brand" />ApiTrace</Link>
       <Link to="/overview" className="flex items-center gap-1 text-[10px] text-slate-500 hover:text-slate-900"><ArrowLeft className="size-3" /> Back to dashboard</Link>
     </div>
     <div className="mx-auto mt-14 grid max-w-[820px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:grid-cols-[0.9fr_1.1fr]">
-      <div className="hidden bg-[#101a2b] p-8 text-white md:block">
-        <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[9px] text-blue-200"><Activity className="size-3" /> API observability workspace</span>
-        <h1 className="mt-8 text-2xl font-semibold leading-tight tracking-tight">Understand every request.<br />Keep your APIs healthy.</h1>
-        <p className="mt-3 max-w-xs text-[11px] leading-5 text-slate-400">Sign in to your ApiDeck workspace to continue.</p>
-        <div className="mt-12 rounded-lg border border-white/10 bg-white/[0.04] p-4"><div className="flex items-center gap-2 text-[10px] font-medium"><span className="size-2 rounded-full bg-emerald-400" /> Secure account access</div><div className="mt-3 h-14 rounded bg-gradient-to-r from-blue-500/15 via-indigo-400/20 to-emerald-400/10" /></div>
+      <div className="hidden bg-sidebar p-8 text-white md:block">
+        <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[9px] text-brand"><Activity className="size-3" /> API observability workspace</span>
+        <h1 className="mt-8 text-3xl font-bold leading-tight tracking-tight">Know what's slow before your users do</h1>
+        <p className="mt-3 max-w-xs text-[11px] leading-5 text-slate-400">Sign in to your ApiTrace account to continue.</p>
+        <div className="mt-12 rounded-lg border border-white/10 bg-white/[0.04] p-4"><div className="flex items-center gap-2 text-[10px] font-medium"><span className="size-2 rounded-full bg-success" /> Secure account access</div><div className="mt-3 h-14 rounded bg-gradient-to-r from-brand/15 via-violet/20 to-success/10" /></div>
       </div>
       <div className="p-6 sm:p-9">
         <div className="mb-6">
-          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-blue-600">ApiDeck account</div>
+          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-blue-600">ApiTrace account</div>
           <h2 className="mt-2 text-xl font-semibold tracking-tight">{isSignup ? 'Create your account' : 'Welcome back'}</h2>
           <p className="mt-1 text-[10px] text-slate-500">{isSignup ? 'Create an account to access the dashboard.' : 'Sign in to access your dashboard.'}</p>
         </div>
@@ -104,8 +105,8 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
           {isSignup && <label className="block text-[10px] font-medium text-slate-700">Confirm password<Input className="mt-1" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} type="password" autoComplete="new-password" required aria-invalid={Boolean(fieldError('confirmPassword'))} aria-describedby={fieldError('confirmPassword') ? 'confirm-password-error' : undefined} />{fieldError('confirmPassword') && <span id="confirm-password-error" className="mt-1 block text-rose-700">{fieldError('confirmPassword')}</span>}</label>}
           <Button className="mt-2 w-full" type="submit" disabled={isSubmitting}>{isSubmitting ? (isSignup ? 'Creating account…' : 'Signing in…') : (isSignup ? 'Create account' : 'Sign in')} <LockKeyhole className="size-3.5" /></Button>
         </form>
-        <p className="mt-5 text-center text-[10px] text-slate-500">{isSignup ? 'Already have an account?' : 'New to ApiDeck?'} <Link className="font-semibold text-blue-700 hover:underline" to={isSignup ? '/login' : '/signup'}>{isSignup ? 'Sign in' : 'Create an account'}</Link></p>
-        <Card className="mt-5 border-slate-100 bg-slate-50 p-3 text-center text-[9px] text-slate-500">Authentication is managed by the ApiDeck API.</Card>
+        <p className="mt-5 text-center text-[10px] text-slate-500">{isSignup ? 'Already have an account?' : 'New to ApiTrace?'} <Link className="font-semibold text-blue-700 hover:underline" to={isSignup ? '/login' : '/signup'}>{isSignup ? 'Sign in' : 'Create an account'}</Link></p>
+        <Card className="mt-5 border-slate-100 bg-slate-50 p-3 text-center text-[9px] text-slate-500">Authentication is managed by the ApiTrace API.</Card>
       </div>
     </div>
   </div>

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import test from "node:test";
 import express from "express";
-import { apiTracker } from "api-monitor-sdk";
+import { apiTracker } from "apitrace-sdk";
 
 const require = createRequire(import.meta.url);
 const okResponse = () => ({ ok: true, status: 202 });
@@ -393,7 +393,7 @@ test("SIGTERM flush does not duplicate a host one-time signal handler", async ()
 });
 
 test("package provides both ESM and CommonJS entry points", () => {
-  const cjs = require("api-monitor-sdk");
+  const cjs = require("apitrace-sdk");
   assert.equal(typeof cjs.apiTracker, "function");
   assert.equal(typeof apiTracker, "function");
   assert.equal(existsSync(new URL("../dist/esm/index.d.ts", import.meta.url)), true);
