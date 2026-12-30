@@ -15,7 +15,7 @@ export function Topbar({ onMenu, onCollapse, collapsed }: { onMenu: () => void; 
   const { user, logout } = useAuth()
   const { projectId, setProjectId, projects, projectsLoading, timeRange, setTimeRange, refreshLabel, refreshPreview } = useWorkspaceUI()
   const title = titles[location.pathname] ?? 'Overview'
-  const usesPreviewData = ['/alerts', '/settings'].includes(location.pathname)
+  const usesPreviewData = ['/settings'].includes(location.pathname)
   return <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
     <div className="flex min-h-[62px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
       <div className="flex min-w-0 items-center gap-3"><button className="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100 lg:hidden" onClick={onMenu} aria-label="Open navigation"><Menu className="size-4" /></button><button className="hidden size-7 place-items-center rounded text-slate-400 hover:bg-slate-100 lg:grid" onClick={onCollapse} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}><PanelLeftClose className="size-3.5" /></button><div className="min-w-0"><div className="truncate text-[9px] font-medium text-slate-400"><span className="text-slate-600">{PREVIEW_WORKSPACE.name}</span><span className="px-1.5">/</span><span className="text-slate-600">{projects.find((project) => project.id === projectId)?.name ?? (projectsLoading ? 'Loading project…' : 'No project selected')}</span><span className="px-1.5">/</span>{title}</div><h1 className="truncate text-[15px] font-semibold tracking-[-0.025em] text-slate-900">{title}</h1></div></div>

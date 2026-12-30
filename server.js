@@ -2,6 +2,7 @@ import express from "express";
 import pg from "pg";
 import { pathToFileURL } from "node:url";
 import { createAuthMiddleware, createAuthRouter } from "./lib/auth.js";
+import { createAlertEvaluator, createAlertRouter } from "./lib/alerts.js";
 import { readApiKeyPrefix, verifyProjectApiKey } from "./lib/api-keys.js";
 import { createProjectRouter, getProjectStats } from "./lib/projects.js";
 
@@ -66,6 +67,7 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   const requireAuth = createAuthMiddleware(tokenSecret);
   app.use("/v1/auth", createAuthRouter({ db, tokenSecret }));
   app.use("/v1/projects", requireAuth, createProjectRouter(db));
+  app.use("/v1/projects", requireAuth, createAlertRouter(db));
 
   app.post("/v1/ingest", createIngestAuthentication(db), async (req, res) => {
     const logs = req.body;
@@ -104,11 +106,14 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
 
 export function startMonitor(port = 4000, host = "127.0.0.1") {
   const app = createMonitorApp();
+  const alertEvaluator = createAlertEvaluator(pool);
+  alertEvaluator.start(60_000);
   const server = app.listen(port, host, () => {
     const address = server.address();
     const actualPort = address && typeof address === "object" ? address.port : port;
     console.log(`Monitor: http://${host}:${actualPort}`);
   });
+  server.once("close", () => alertEvaluator.stop());
   return server;
 }
 
