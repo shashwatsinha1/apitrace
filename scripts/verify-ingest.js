@@ -3,7 +3,7 @@ import pg from "pg";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { startMonitor } from "../server.js";
-import { apiTracker } from "../dist/esm/index.js";
+import { apiTracker } from "../sdk/dist/esm/index.js";
 
 if (!process.env.DATABASE_URL || !process.env.AUTH_TOKEN_SECRET) {
   throw new Error("DATABASE_URL and AUTH_TOKEN_SECRET are required in .env.");
@@ -18,15 +18,20 @@ let userId;
 let projectId;
 let middleware;
 let appServer;
-const monitorServer = startMonitor(0);
+const monitorServer = startMonitor(4000, "127.0.0.1");
 await once(monitorServer, "listening");
 
-async function jsonRequest(url, { token, body, method = "GET" } = {}) {
+async function jsonRequest(url, { token, cookie, csrf, body, method = "GET" } = {}) {
   const response = await fetch(url, {
     method,
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+      ...(cookie || url.endsWith("/v1/auth/signup") || url.endsWith("/v1/auth/login")
+        ? { Origin: "http://127.0.0.1:5173" }
+        : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -34,7 +39,7 @@ async function jsonRequest(url, { token, body, method = "GET" } = {}) {
 }
 
 try {
-  const monitorUrl = `http://127.0.0.1:${monitorServer.address().port}`;
+  const monitorUrl = "http://127.0.0.1:4000";
   const signup = await jsonRequest(`${monitorUrl}/v1/auth/signup`, {
     method: "POST",
     body: { name: "SDK verification", email, password },
@@ -47,11 +52,13 @@ try {
     body: { email, password },
   });
   if (login.response.status !== 200) throw new Error("Login failed.");
-  const token = login.body.access_token;
+  const sessionCookie = login.response.headers.get("set-cookie")?.split(";")[0];
+  if (!sessionCookie || typeof login.body.csrf_token !== "string") throw new Error("Login session was not created.");
 
   const projectResponse = await jsonRequest(`${monitorUrl}/v1/projects`, {
     method: "POST",
-    token,
+    cookie: sessionCookie,
+    csrf: login.body.csrf_token,
     body: { name: "SDK verification project" },
   });
   if (projectResponse.response.status !== 201) throw new Error("Project creation failed.");
@@ -59,7 +66,8 @@ try {
 
   const keyResponse = await jsonRequest(`${monitorUrl}/v1/projects/${projectId}/keys`, {
     method: "POST",
-    token,
+    cookie: sessionCookie,
+    csrf: login.body.csrf_token,
     body: { name: "SDK verification key" },
   });
   if (keyResponse.response.status !== 201) throw new Error("Project API key creation failed.");

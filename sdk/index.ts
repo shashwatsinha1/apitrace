@@ -1,5 +1,3 @@
-import type { Request, RequestHandler } from "express";
-
 export interface ApiTrackerOptions {
   apiKey: string;
   trackerUrl?: string;
@@ -19,7 +17,25 @@ export interface RequestLog {
   ip?: string;
 }
 
-export interface ApiTrackerMiddleware extends RequestHandler {
+export interface ApiTrackerRequest {
+  path: string;
+  method: string;
+  route?: { path?: string | string[] };
+  baseUrl?: string;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+}
+
+export interface ApiTrackerResponse {
+  statusCode: number;
+  once(event: "finish", listener: () => void): unknown;
+}
+
+export type ApiTrackerMiddleware = ((
+  req: ApiTrackerRequest,
+  res: ApiTrackerResponse,
+  next: () => void,
+) => void) & {
   /** Best-effort flush of the current queue. */
   flush(): Promise<void>;
   /** Stop the timer and make a bounded best-effort attempt to send queued logs. */
@@ -31,7 +47,7 @@ const REQUEST_TIMEOUT_MS = 3000;
 const MAX_ATTEMPTS = 3;
 const BASE_BACKOFF_MS = 100;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
-const DEFAULT_TRACKER_URL = "http://127.0.0.1:4000";
+const DEFAULT_TRACKER_URL = "https://apitrace-api-f9lq.onrender.com";
 const activeTrackers = new Set<TrackerState>();
 let shutdownHandlersInstalled = false;
 let beforeExitStarted = false;
@@ -96,7 +112,7 @@ function isIgnoredPath(path: string, ignorePaths: string[]): boolean {
   });
 }
 
-function getRoutePattern(req: Request): string {
+function getRoutePattern(req: ApiTrackerRequest): string {
   const route = req.route?.path;
   if (route === undefined) return "unmatched";
   const routePattern = Array.isArray(route) ? route[0] : route;
@@ -119,7 +135,7 @@ function maskAddress(address: string): string {
   return groups.length === 8 ? [...groups.slice(0, 4), "0", "0", "0", "0"].join(":") : normalized;
 }
 
-function getClientIp(req: Request, maskIp: boolean): string | undefined {
+function getClientIp(req: ApiTrackerRequest, maskIp: boolean): string | undefined {
   const address = req.ip || req.socket?.remoteAddress;
   if (!address) return undefined;
   return maskIp ? maskAddress(address) : address;

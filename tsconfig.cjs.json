@@ -4,13 +4,14 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "rootDir": "sdk",
-    "outDir": "dist/cjs",
+    "outDir": "sdk/dist/cjs",
     "declaration": true,
     "declarationMap": false,
     "sourceMap": true,
     "strict": true,
     "esModuleInterop": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": ["node"]
   },
-  "include": ["sdk/**/*.ts"]
+  "include": ["sdk/index.cts"]
 }

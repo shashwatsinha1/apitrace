@@ -10,6 +10,8 @@ import { apiTracker } from "apitrace-sdk";
 
 const require = createRequire(import.meta.url);
 const okResponse = () => ({ ok: true, status: 202 });
+const localTrackerUrl = "http://127.0.0.1:4000";
+const localApiTracker = (options) => apiTracker({ trackerUrl: localTrackerUrl, ...options });
 
 function withFetch(mock, callback) {
   const original = globalThis.fetch;
@@ -68,7 +70,7 @@ test("middleware measures duration and captures mounted Express route patterns",
   });
   const backendPort = await listen(backend);
   const app = express();
-  const middleware = apiTracker({ apiKey: "test-key", trackerUrl: `http://127.0.0.1:${backendPort}`, batchSize: 1 });
+  const middleware = localApiTracker({ apiKey: "test-key", trackerUrl: `http://127.0.0.1:${backendPort}`, batchSize: 1 });
   const router = express.Router();
   app.use(middleware);
   router.get("/users/:id", async (_req, res) => {
@@ -111,7 +113,7 @@ test("flushes immediately at the configured batch size and avoids overlapping re
       maxInFlight = Math.max(maxInFlight, inFlight);
       try { return await original(...args); } finally { inFlight -= 1; }
     };
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 2, flushIntervalMs: 60_000 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 2, flushIntervalMs: 60_000 });
     try {
       record(middleware);
       record(middleware);
@@ -130,7 +132,7 @@ test("flushes immediately at the configured batch size and avoids overlapping re
 test("periodically flushes batches smaller than batchSize", async () => {
   let requests = 0;
   await withFetch(async () => { requests += 1; return okResponse(); }, async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 10, flushIntervalMs: 20 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 10, flushIntervalMs: 20 });
     try {
       record(middleware);
       await waitFor(() => requests === 1);
@@ -146,7 +148,7 @@ test("retries failed requests with bounded exponential backoff", async () => {
     attempts += 1;
     return attempts < 3 ? { ok: false, status: 503 } : okResponse();
   }, async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
     try {
       record(middleware);
       await waitFor(() => attempts === 3);
@@ -167,7 +169,7 @@ test("caps the queue at 1000 and drops the oldest queued record", async () => {
     }
     return okResponse();
   }, async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 2, flushIntervalMs: 60_000 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 2, flushIntervalMs: 60_000 });
     const originalWarn = console.warn;
     console.warn = () => {};
     try {
@@ -190,7 +192,7 @@ test("caps the queue at 1000 and drops the oldest queued record", async () => {
 test("shutdown flushes records below the batch threshold", async () => {
   let sent = 0;
   await withFetch(async (_url, init) => { sent += JSON.parse(init.body).length; return okResponse(); }, async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 50 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 50 });
     record(middleware);
     await middleware.shutdown();
     assert.equal(sent, 1);
@@ -205,7 +207,7 @@ test("beforeExit triggers a final flush", async () => {
     res.writeHead(202).end();
   });
   const port = await listen(backend);
-  const moduleUrl = new URL("../dist/esm/index.js", import.meta.url).href;
+  const moduleUrl = new URL("../sdk/dist/esm/index.js", import.meta.url).href;
   const source = `
     import { apiTracker } from ${JSON.stringify(moduleUrl)};
     import { EventEmitter } from "node:events";
@@ -227,7 +229,7 @@ test("beforeExit triggers a final flush", async () => {
 test("a slow backend does not block the middleware or Express next()", async () => {
   let release;
   await withFetch(() => new Promise((resolve) => { release = resolve; }), async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
     try {
       assert.equal(record(middleware), true);
       await waitFor(() => typeof release === "function");
@@ -252,7 +254,7 @@ test("a backend request that exceeds the 3-second timeout is aborted and retried
       }, { once: true });
     });
   }, async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
     try {
       assert.equal(record(middleware), true);
       await waitFor(() => attempts === 2, 5000);
@@ -269,7 +271,7 @@ test("failed backend requests are retried and explicitly dropped after exhaustio
   await withFetch(async () => { attempts += 1; throw new Error("backend unavailable"); }, async () => {
     const originalError = console.error;
     console.error = () => { errors += 1; };
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
     try {
       record(middleware);
       await waitFor(() => errors > 0);
@@ -288,7 +290,7 @@ test("API keys are not included in SDK failure logs", async () => {
   await withFetch(async () => { throw new Error("connection refused"); }, async () => {
     const originalError = console.error;
     console.error = (...values) => { output.push(values.join(" ")); };
-    const middleware = apiTracker({ apiKey, batchSize: 1 });
+    const middleware = localApiTracker({ apiKey, batchSize: 1 });
     try {
       record(middleware);
       await waitFor(() => output.length > 0);
@@ -303,7 +305,7 @@ test("API keys are not included in SDK failure logs", async () => {
 test("ignorePaths, maskIp, and enabled options are honored", async () => {
   let payload;
   await withFetch(async (_url, init) => { payload = JSON.parse(init.body); return okResponse(); }, async () => {
-    const middleware = apiTracker({ apiKey: "test-key", batchSize: 1, ignorePaths: ["/health"], maskIp: true });
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1, ignorePaths: ["/health"], maskIp: true });
     try {
       record(middleware, { path: "/health/ready", ms: 1 });
       record(middleware, { path: "/work", ip: "192.168.10.55", ms: 2 });
@@ -315,7 +317,7 @@ test("ignorePaths, maskIp, and enabled options are honored", async () => {
     }
 
     let disabledRequests = 0;
-    const disabled = apiTracker({ apiKey: "test-key", enabled: false });
+    const disabled = localApiTracker({ apiKey: "test-key", enabled: false });
     await withFetch(async () => { disabledRequests += 1; return okResponse(); }, async () => {
       assert.equal(record(disabled), true);
       await disabled.shutdown();
@@ -332,7 +334,7 @@ test("SIGTERM makes a final bounded flush and then preserves Node termination", 
     res.writeHead(202).end();
   });
   const port = await listen(backend);
-  const moduleUrl = new URL("../dist/esm/index.js", import.meta.url).href;
+  const moduleUrl = new URL("../sdk/dist/esm/index.js", import.meta.url).href;
   const source = `
     import { apiTracker } from ${JSON.stringify(moduleUrl)};
     import { EventEmitter } from "node:events";
@@ -369,7 +371,7 @@ test("SIGTERM flush does not duplicate a host one-time signal handler", async ()
     res.writeHead(202).end();
   });
   const port = await listen(backend);
-  const moduleUrl = new URL("../dist/esm/index.js", import.meta.url).href;
+  const moduleUrl = new URL("../sdk/dist/esm/index.js", import.meta.url).href;
   const source = `
     import { EventEmitter } from "node:events";
     let signalCalls = 0;
@@ -396,6 +398,23 @@ test("package provides both ESM and CommonJS entry points", () => {
   const cjs = require("apitrace-sdk");
   assert.equal(typeof cjs.apiTracker, "function");
   assert.equal(typeof apiTracker, "function");
-  assert.equal(existsSync(new URL("../dist/esm/index.d.ts", import.meta.url)), true);
-  assert.equal(existsSync(new URL("../dist/cjs/index.d.ts", import.meta.url)), true);
+  assert.equal(existsSync(new URL("../sdk/dist/esm/index.d.ts", import.meta.url)), true);
+  assert.equal(existsSync(new URL("../sdk/dist/cjs/index.d.cts", import.meta.url)), true);
+});
+
+test("default tracker URL is production and trackerUrl keeps overriding it", async () => {
+  const urls = [];
+  await withFetch(async (url) => { urls.push(String(url)); return okResponse(); }, async () => {
+    const productionDefault = apiTracker({ apiKey: "test-key", batchSize: 1 });
+    record(productionDefault);
+    await productionDefault.shutdown();
+
+    const localOverride = apiTracker({ apiKey: "test-key", trackerUrl: localTrackerUrl, batchSize: 1 });
+    record(localOverride);
+    await localOverride.shutdown();
+  });
+  assert.deepEqual(urls, [
+    "https://apitrace-api-f9lq.onrender.com/v1/ingest",
+    "http://127.0.0.1:4000/v1/ingest",
+  ]);
 });

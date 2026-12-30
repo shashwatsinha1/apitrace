@@ -9,7 +9,7 @@ if (typeof apiKey !== "string" || apiKey.trim() === "") {
 const app = express();
 app.use(apiTracker({
   apiKey,
-  trackerUrl: process.env.MONITOR_URL || "http://127.0.0.1:4000",
+  trackerUrl: "http://127.0.0.1:4000",
   batchSize: 1,
 }));
 

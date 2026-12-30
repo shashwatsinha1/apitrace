@@ -1,1 +1,1 @@
-export { apiTracker } from "./dist/esm/index.js";
+export { apiTracker } from "./sdk/dist/esm/index.js";

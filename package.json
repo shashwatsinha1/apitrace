@@ -1,29 +1,12 @@
 {
-  "name": "apitrace-sdk",
+  "name": "apitrace-server",
   "version": "1.0.0",
-  "description": "Small, non-blocking Express request monitoring SDK",
-  "main": "./dist/cjs/index.js",
-  "module": "./dist/esm/index.js",
-  "types": "./dist/esm/index.d.ts",
-  "exports": {
-    ".": {
-      "import": {
-        "types": "./dist/esm/index.d.ts",
-        "default": "./dist/esm/index.js"
-      },
-      "require": {
-        "types": "./dist/cjs/index.d.ts",
-        "default": "./dist/cjs/index.js"
-      }
-    }
-  },
-  "files": [
-    "dist/",
-    "README.md"
+  "private": true,
+  "type": "module",
+  "description": "ApiTrace backend and SDK workspace",
+  "workspaces": [
+    "sdk"
   ],
-  "engines": {
-    "node": ">=18"
-  },
   "scripts": {
     "build": "node scripts/build-sdk.js",
     "test": "npm run build && node --env-file=.env --test test/*.test.js",
@@ -33,10 +16,9 @@
     "verify:ingest": "npm run build && node --env-file=.env scripts/verify-ingest.js",
     "verify:migrations": "node --env-file=.env scripts/verify-migration-preservation.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "express": "^5.3.0",
