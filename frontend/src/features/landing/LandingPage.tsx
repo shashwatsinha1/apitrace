@@ -17,7 +17,7 @@ export function LandingPage() {
     <section className="relative mx-auto flex max-w-[1120px] flex-col items-center px-5 pb-20 pt-20 text-center sm:px-8 sm:pt-28 lg:pt-32">
       <div className="pointer-events-none absolute left-1/2 top-12 -z-0 h-[420px] w-[min(90vw,900px)] -translate-x-1/2 rounded-full bg-brand/[0.06] blur-[110px]" />
       <p className="relative mb-5 inline-flex items-center gap-2 rounded-full border border-border bg-card/80 px-3 py-1.5 text-[11px] font-medium text-slate-400"><span className="size-1.5 rounded-full bg-brand" /> API performance, in focus</p>
-      <h1 className="relative max-w-[1020px] text-[clamp(3.2rem,8vw,6.5rem)] font-extrabold leading-[0.98] tracking-[-0.075em] text-foreground">
+      <h1 className="relative max-w-[1020px] text-[clamp(2.8rem,7.4vw,5.5rem)] font-extrabold leading-[0.98] tracking-[-0.02em] text-foreground">
         <span className="block">Know what&apos;s slow</span>
         <span className="block text-brand">before your users do</span>
       </h1>
