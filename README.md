@@ -44,7 +44,3 @@ npm run verify:ingest
 ```
 
 The database-backed tests and verification scripts use the local or configured PostgreSQL database and clean up their temporary users and request logs.
-
-## Credit
-
-ApiTrace was inspired by [ApiDeck](https://github.com/kishoraman21/ApiDeck).
