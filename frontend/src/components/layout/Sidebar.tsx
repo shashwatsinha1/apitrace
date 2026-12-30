@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, KeyRound, LayoutDashboard, Layers3, PanelLeftClose, Route, Settings2, X } from 'lucide-react'
+import { Activity, AlertTriangle, KeyRound, LayoutDashboard, Layers3, PanelLeftClose, Route, X } from 'lucide-react'
 import { NavLink } from 'react-router'
 import { cn } from '@/lib/utils'
 import { BrandMark } from '@/components/brand/BrandMark'
@@ -7,7 +7,7 @@ import { userInitials } from '@/lib/user'
 
 const groups = [
   { label: 'MONITORING', items: [{ to: '/overview', label: 'Overview', icon: LayoutDashboard }, { to: '/projects', label: 'Projects', icon: Layers3 }, { to: '/endpoints', label: 'Endpoints', icon: Route }, { to: '/requests', label: 'Requests', icon: Activity }, { to: '/alerts', label: 'Alerts', icon: AlertTriangle }] },
-  { label: 'CONFIGURATION', items: [{ to: '/api-keys', label: 'API Keys', icon: KeyRound }, { to: '/settings', label: 'Settings', icon: Settings2 }] },
+  { label: 'CONFIGURATION', items: [{ to: '/api-keys', label: 'API Keys', icon: KeyRound }] },
 ]
 
 export function Sidebar({ collapsed, mobileOpen, onClose }: { collapsed: boolean; mobileOpen: boolean; onClose: () => void }) {

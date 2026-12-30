@@ -1,9 +1,14 @@
 {
   "name": "apitrace-sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Express request monitoring SDK for ApiTrace",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shashwatsinha1/apitrace.git",
+    "directory": "sdk"
+  },
   "type": "module",
-  "main": "./dist/cjs/index.js",
+  "main": "./dist/cjs/index.cjs",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
   "exports": {

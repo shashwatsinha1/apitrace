@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authApi } from '../src/features/auth/auth-api.ts'
-import { ApiError, apiRequest, setCsrfToken } from '../src/lib/api-client.ts'
+import { ApiError, apiRequest, setCsrfToken, setUnauthorizedHandler } from '../src/lib/api-client.ts'
 import { validateLogin, validateSignup } from '../src/features/auth/validation.ts'
 import { getRouteAccess } from '../src/app/route-access.ts'
 
@@ -62,6 +62,21 @@ test('state-changing API calls carry only the in-memory CSRF token with cookies'
     assert.equal(received.headers.get('Authorization'), null)
   } finally {
     setCsrfToken(null)
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('data-request 401 clears the active session while login errors stay local to the form', async () => {
+  let cleared = 0
+  setUnauthorizedHandler(() => { cleared += 1 })
+  globalThis.fetch = async () => Response.json({ error: 'unauthorized' }, { status: 401 })
+  try {
+    await assert.rejects(apiRequest('/projects'), (error) => error instanceof ApiError && error.status === 401)
+    assert.equal(cleared, 1)
+    await assert.rejects(authApi.login({ email: 'user@example.test', password: 'wrong' }), (error) => error instanceof ApiError && error.status === 401)
+    assert.equal(cleared, 1)
+  } finally {
+    setUnauthorizedHandler(null)
     globalThis.fetch = originalFetch
   }
 })

@@ -129,6 +129,32 @@ test("flushes immediately at the configured batch size and avoids overlapping re
   });
 });
 
+test("caps batchSize at 500 and keeps serialized ingest payloads below 256 KB", async () => {
+  assert.throws(() => localApiTracker({ apiKey: "test-key", batchSize: 501 }), RangeError);
+
+  const payloads = [];
+  await withFetch(async (_url, init) => {
+    const body = String(init.body);
+    assert.ok(Buffer.byteLength(body, "utf8") < 256 * 1024);
+    const batch = JSON.parse(body);
+    assert.ok(batch.length <= 500);
+    payloads.push(batch);
+    return okResponse();
+  }, async () => {
+    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 500 });
+    try {
+      const longRoute = `/${"x".repeat(2047)}`;
+      for (let count = 0; count < 500; count += 1) record(middleware, { route: longRoute });
+      await middleware.shutdown();
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+
+  assert.ok(payloads.length > 1);
+  assert.equal(payloads.flat().length, 500);
+});
+
 test("periodically flushes batches smaller than batchSize", async () => {
   let requests = 0;
   await withFetch(async () => { requests += 1; return okResponse(); }, async () => {

@@ -13,7 +13,6 @@ export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
   const [projectsLoading, setProjectsLoading] = useState(false)
   const [projectsError, setProjectsError] = useState<string | null>(null)
   const [timeRange, setTimeRange] = useState<TimeRange>('24 hours')
-  const [refreshLabel, setRefreshLabel] = useState('Preview snapshot')
 
   const setProjectId = useCallback((id: string) => {
     setProjectIdState(id)
@@ -50,9 +49,7 @@ export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
     reloadProjects,
     timeRange,
     setTimeRange,
-    refreshLabel,
-    refreshPreview: () => setRefreshLabel('Preview · just now'),
-  }), [projectId, setProjectId, projects, projectsLoading, projectsError, reloadProjects, timeRange, refreshLabel])
+  }), [projectId, setProjectId, projects, projectsLoading, projectsError, reloadProjects, timeRange])
 
   return <WorkspaceUIContext.Provider value={value}>{children}</WorkspaceUIContext.Provider>
 }

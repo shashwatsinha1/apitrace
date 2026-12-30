@@ -12,8 +12,6 @@ export interface WorkspaceUIContextValue {
   reloadProjects: () => Promise<void>
   timeRange: TimeRange
   setTimeRange: (timeRange: TimeRange) => void
-  refreshLabel: string
-  refreshPreview: () => void
 }
 
 export const WorkspaceUIContext = createContext<WorkspaceUIContextValue | null>(null)

@@ -18,9 +18,14 @@ export class ApiError extends Error {
 
 const apiBaseUrl = (import.meta.env?.VITE_API_BASE_URL || '/v1').replace(/\/$/, '')
 let csrfToken: string | null = null
+let unauthorizedHandler: (() => void) | null = null
 
 export function setCsrfToken(token: string | null) {
   csrfToken = token
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
 }
 
 export interface ApiRequestOptions {
@@ -65,6 +70,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       ? (payload as ApiErrorBody).error!
       : 'http_error'
     const retryAfter = Number(response.headers.get('Retry-After'))
+    if (response.status === 401 && !path.startsWith('/auth/')) unauthorizedHandler?.()
     throw new ApiError(response.status, code, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null)
   }
 

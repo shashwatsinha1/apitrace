@@ -31,7 +31,7 @@ By default the SDK sends data to `https://apitrace-api-f9lq.onrender.com`. Set `
 | --- | --- | --- |
 | `apiKey` | Required | Project API key. |
 | `trackerUrl` | ApiTrace Render API | Ingest server base URL. |
-| `batchSize` | `50` | Number of records that starts a flush. |
+| `batchSize` | `50` | Number of records that starts a flush (maximum `500`; payloads stay below 256 KB). |
 | `flushIntervalMs` | `5000` | Maximum time before a partial batch is flushed. |
 | `ignorePaths` | `[]` | Paths, including subpaths, to skip. |
 | `maskIp` | `false` | Zeroes the last IPv4 octet or last four IPv6 groups. |

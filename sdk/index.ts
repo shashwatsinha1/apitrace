@@ -43,6 +43,8 @@ export type ApiTrackerMiddleware = ((
 }
 
 const MAX_QUEUE_SIZE = 1000;
+const MAX_BATCH_SIZE = 500;
+const MAX_BATCH_BYTES = 240 * 1024;
 const REQUEST_TIMEOUT_MS = 3000;
 const MAX_ATTEMPTS = 3;
 const BASE_BACKOFF_MS = 100;
@@ -157,8 +159,8 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
   const maskIp = options.maskIp ?? false;
   const enabled = options.enabled ?? true;
 
-  if (!isValidPositiveInteger(batchSize) || batchSize > MAX_QUEUE_SIZE) {
-    throw new RangeError(`batchSize must be an integer from 1 to ${MAX_QUEUE_SIZE}.`);
+  if (!isValidPositiveInteger(batchSize) || batchSize > MAX_BATCH_SIZE) {
+    throw new RangeError(`batchSize must be an integer from 1 to ${MAX_BATCH_SIZE}.`);
   }
   if (!isValidPositiveInteger(flushIntervalMs)) {
     throw new RangeError("flushIntervalMs must be a positive integer.");
@@ -173,7 +175,27 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
   let closed = false;
   let lastOverflowWarning = 0;
 
+  function takeBatch(): RequestLog[] {
+    const batch: RequestLog[] = [];
+    let payloadBytes = 2;
+    while (queue.length > 0 && batch.length < batchSize) {
+      const next = queue[0];
+      const itemBytes = Buffer.byteLength(JSON.stringify(next), "utf8");
+      const nextPayloadBytes = payloadBytes + itemBytes + (batch.length > 0 ? 1 : 0);
+      if (nextPayloadBytes > MAX_BATCH_BYTES) {
+        if (batch.length > 0) break;
+        queue.shift();
+        report("warn", "dropped a request log larger than the ingest batch limit.");
+        continue;
+      }
+      batch.push(queue.shift()!);
+      payloadBytes = nextPayloadBytes;
+    }
+    return batch;
+  }
+
   async function sendBatch(batch: RequestLog[]): Promise<void> {
+    const payload = JSON.stringify(batch);
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       try {
         const response = await fetch(`${trackerUrl}/v1/ingest`, {
@@ -182,7 +204,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
             "Content-Type": "application/json",
             Authorization: `Bearer ${options.apiKey}`,
           },
-          body: JSON.stringify(batch),
+          body: payload,
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!response.ok) throw new Error(`ingest returned HTTP ${response.status}`);
@@ -202,7 +224,8 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     if (closed || queue.length === 0) return Promise.resolve();
     if (flushPromise) return flushPromise;
 
-    const batch = queue.splice(0, batchSize);
+    const batch = takeBatch();
+    if (batch.length === 0) return Promise.resolve();
     const current = sendBatch(batch)
       .catch((error: unknown) => {
         const reason = error instanceof Error ? error.message : String(error);
@@ -210,7 +233,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
       })
       .finally(() => {
         if (flushPromise === current) flushPromise = undefined;
-        if (!closing && !closed && queue.length >= batchSize) queueMicrotask(() => void flushOne());
+        if (!closing && !closed && queue.length > 0) queueMicrotask(() => void flushOne());
       });
     flushPromise = current;
     return current;
@@ -263,14 +286,14 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
             try {
               const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
               const log: RequestLog = {
-                method: req.method,
-                route: getRoutePattern(req),
+                method: req.method.slice(0, 32),
+                route: getRoutePattern(req).slice(0, 2048),
                 status: res.statusCode,
                 ms,
                 at: new Date().toISOString(),
               };
               const ip = getClientIp(req, maskIp);
-              if (ip) log.ip = ip;
+              if (ip) log.ip = ip.slice(0, 64);
 
               if (queue.length === MAX_QUEUE_SIZE) {
                 queue.shift();

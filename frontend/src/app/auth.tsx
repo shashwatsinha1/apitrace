@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Navigate, useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { LoadingState } from '@/components/data/States'
-import { ApiError, setCsrfToken } from '@/lib/api-client'
+import { ApiError, setCsrfToken, setUnauthorizedHandler } from '@/lib/api-client'
 import { authApi, type AuthUser, type LoginRequest } from '@/features/auth/auth-api'
 import { AuthContext, type AuthContextValue, type AuthStatus, useAuth } from './auth-context'
 import { getRouteAccess } from './route-access'
@@ -19,6 +19,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionError(null)
     setStatus('unauthenticated')
   }, [])
+
+  useEffect(() => {
+    setUnauthorizedHandler(clearSession)
+    return () => setUnauthorizedHandler(null)
+  }, [clearSession])
 
   useEffect(() => {
     let active = true
