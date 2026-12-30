@@ -1,4 +1,5 @@
 import { apiRequest } from '@/lib/api-client'
+import type { TimeRange } from '@/app/workspace-ui'
 
 export interface ProjectOverview {
   summary: {
@@ -12,5 +13,8 @@ export interface ProjectOverview {
 }
 
 export const overviewApi = {
-  get: (token: string, projectId: string) => apiRequest<ProjectOverview>(`/projects/${projectId}/overview`, { token }),
+  get: (token: string, projectId: string, range: TimeRange) => {
+    const query = new URLSearchParams({ range })
+    return apiRequest<ProjectOverview>(`/projects/${projectId}/overview?${query}`, { token })
+  },
 }

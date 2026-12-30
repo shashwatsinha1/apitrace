@@ -57,7 +57,7 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
       setError(null)
       setData(null)
       try {
-        const response = await overviewApi.get(accessToken, projectId)
+        const response = await overviewApi.get(accessToken, projectId, range)
         if (active) setData(response)
       } catch (cause) {
         if (active) setError(getErrorMessage(cause, 'overview data'))
@@ -66,7 +66,7 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
       }
     })
     return () => { active = false }
-  }, [accessToken, projectId, retryCount])
+  }, [accessToken, projectId, range, retryCount])
 
   if (loading && !data) return <LoadingState label="Loading project activity…" />
   if (error && !data) return <Card><ErrorState title="Overview unavailable" description={error} /><div className="-mt-5 pb-4 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Try again</Button></div></Card>
@@ -74,14 +74,14 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
 
   const { summary } = data
   const metrics = [
-    { label: 'Total requests', value: summary.total_requests.toLocaleString(), icon: Activity, detail: 'All recorded requests', badge: 'Total' },
-    { label: 'Error rate', value: `${summary.error_rate.toFixed(2)}%`, icon: AlertCircle, detail: `${summary.error_count.toLocaleString()} errors`, badge: 'Errors' },
-    { label: 'Average latency', value: summary.average_latency_ms === null ? '—' : `${summary.average_latency_ms.toFixed(1)} ms`, icon: Clock3, detail: 'All recorded requests', badge: 'Average' },
+    { label: 'Total requests', value: summary.total_requests.toLocaleString(), icon: Activity, detail: range.toLowerCase(), badge: 'Total' },
+    { label: 'Error rate', value: `${summary.error_rate.toFixed(2)}%`, icon: AlertCircle, detail: `${summary.error_count.toLocaleString()} errors · ${range.toLowerCase()}`, badge: 'Errors' },
+    { label: 'Average latency', value: summary.average_latency_ms === null ? '—' : `${summary.average_latency_ms.toFixed(1)} ms`, icon: Clock3, detail: range.toLowerCase(), badge: 'Average' },
     { label: 'Slowest endpoint', value: data.slowest_endpoints[0] ? `${data.slowest_endpoints[0].avg_ms.toFixed(1)} ms` : '—', icon: Gauge, detail: data.slowest_endpoints[0] ? `${data.slowest_endpoints[0].method} ${data.slowest_endpoints[0].route}` : 'No endpoint data yet', badge: 'Slowest' },
   ]
 
   return <>
-    <div className="mb-4 flex items-end justify-between gap-3"><p className="min-w-0 truncate text-xs text-slate-500">Real-time monitoring and insights for <span className="font-medium text-slate-300">{projectName}</span></p><span className="hidden shrink-0 text-[10px] text-slate-500 sm:inline">Totals across all recorded requests</span></div>
+    <div className="mb-4 flex items-end justify-between gap-3"><p className="min-w-0 truncate text-xs text-slate-500">Real-time monitoring and insights for <span className="font-medium text-slate-300">{projectName}</span></p><span className="hidden shrink-0 text-[10px] text-slate-500 sm:inline">Selected range: {range.toLowerCase()}</span></div>
     <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">{metrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}</div>
     {error && <div className="mb-3 flex items-center justify-between rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert"><span>{error} Showing the last loaded data.</span><Button size="sm" variant="ghost" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div>}
     <AnalyticsPanel projectId={projectId} range={range} overview={data} />
@@ -120,7 +120,7 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
       <button id="logs-tab" type="button" role="tab" aria-selected={tab === 'logs'} aria-controls="logs-panel" onClick={() => setTab('logs')} className={`relative px-4 py-3 text-xs font-semibold transition-colors ${tab === 'logs' ? 'text-foreground' : 'text-slate-500 hover:text-slate-300'}`}>Live Logs{tab === 'logs' && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}</button>
     </div>
     {tab === 'overview' ? <div id="overview-panel" role="tabpanel" aria-labelledby="overview-tab" className="p-4 sm:p-5">
-      <RequestVolume hourly={overview.hourly_requests} />
+      <RequestVolume hourly={overview.hourly_requests} range={range} />
       <div className="mt-5 grid gap-5 border-t border-border pt-5 lg:grid-cols-2">
         {endpointLoading && endpoints.length === 0 ? <LoadingState label="Loading endpoint metrics…" /> : endpointError && endpoints.length === 0 ? <div><ErrorState title="Endpoint metrics unavailable" description={endpointError} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : <EndpointDistribution endpoints={endpoints} />}
         {endpointLoading && endpoints.length === 0 ? <LoadingState label="Loading endpoint metrics…" /> : endpointError && endpoints.length === 0 ? null : <RequestsByEndpoint endpoints={endpoints} />}
@@ -133,17 +133,23 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
   </Card>
 }
 
-function RequestVolume({ hourly }: { hourly: ProjectOverview['hourly_requests'] }) {
+function RequestVolume({ hourly, range }: { hourly: ProjectOverview['hourly_requests']; range: TimeRange }) {
+  const bucketLabels: Record<TimeRange, string> = {
+    'Last hour': '5-minute buckets · last hour',
+    '24 hours': 'Hourly buckets · last 24 hours',
+    '7 days': '6-hour buckets · last 7 days',
+    '30 days': 'Daily buckets · last 30 days',
+  }
   const chartData = useMemo(() => hourly.map((item) => ({
-    hour: new Date(item.hour).toLocaleTimeString([], { hour: 'numeric' }),
+    hour: formatBucketLabel(item.hour, range),
     requests: item.total,
     errors: item.errors,
-  })), [hourly])
+  })), [hourly, range])
   const peak = Math.max(0, ...hourly.map((item) => item.total))
 
   return <section aria-label="Request volume">
     <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-      <div><h2 className="text-sm font-semibold tracking-tight">Request Volume</h2><p className="mt-1 text-[11px] text-slate-500">Requests and errors per hour · last 24 hours</p></div>
+      <div><h2 className="text-sm font-semibold tracking-tight">Request Volume</h2><p className="mt-1 text-[11px] text-slate-500">Requests and errors · {bucketLabels[range]}</p></div>
       <div className="flex items-center gap-4 text-[10px] text-slate-400"><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-brand" />Requests</span><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-danger" />Errors</span></div>
     </div>
     {hourly.length === 0 ? <EmptyState title="No request volume yet" description="The chart will fill in as this project receives requests." /> : <div className="h-[270px] w-full sm:h-[310px]">
@@ -160,6 +166,14 @@ function RequestVolume({ hourly }: { hourly: ProjectOverview['hourly_requests'] 
       </ResponsiveContainer>
     </div>}
   </section>
+}
+
+function formatBucketLabel(value: string, range: TimeRange) {
+  const date = new Date(value)
+  if (range === 'Last hour') return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  if (range === '24 hours') return date.toLocaleTimeString([], { hour: 'numeric' })
+  if (range === '7 days') return date.toLocaleDateString([], { weekday: 'short', hour: 'numeric' })
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
 function VolumeTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name: string; value: number; color: string }>; label?: string }) {
