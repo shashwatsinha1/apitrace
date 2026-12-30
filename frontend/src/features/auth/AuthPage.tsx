@@ -4,7 +4,6 @@ import { Link, useLocation, useNavigate, type Location } from 'react-router'
 import { useAuth } from '@/app/auth-context'
 import { BrandMark } from '@/components/brand/BrandMark'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ApiError } from '@/lib/api-client'
 import { authApi } from './auth-api'
@@ -81,14 +80,14 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   return <div className="trace-grid min-h-screen bg-background px-4 py-8">
     <div className="mx-auto flex max-w-[980px] items-center justify-between">
       <Link to="/login" className="flex items-center gap-2 text-[15px] font-bold tracking-tight text-slate-900"><BrandMark className="size-7 text-brand" />ApiTrace</Link>
-      <Link to="/overview" className="flex items-center gap-1 text-[10px] text-slate-500 hover:text-slate-900"><ArrowLeft className="size-3" /> Back to dashboard</Link>
+      <Link to="/" className="flex items-center gap-1 text-[10px] text-slate-500 hover:text-slate-900"><ArrowLeft className="size-3" /> Back to home</Link>
     </div>
     <div className="mx-auto mt-14 grid max-w-[820px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:grid-cols-[0.9fr_1.1fr]">
       <div className="hidden bg-sidebar p-8 text-white md:block">
         <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[9px] text-brand"><Activity className="size-3" /> API observability workspace</span>
         <h1 className="mt-8 text-3xl font-bold leading-tight tracking-tight">Know what's slow before your users do</h1>
         <p className="mt-3 max-w-xs text-[11px] leading-5 text-slate-400">Sign in to your ApiTrace account to continue.</p>
-        <div className="mt-12 rounded-lg border border-white/10 bg-white/[0.04] p-4"><div className="flex items-center gap-2 text-[10px] font-medium"><span className="size-2 rounded-full bg-success" /> Secure account access</div><div className="mt-3 h-14 rounded bg-gradient-to-r from-brand/15 via-violet/20 to-success/10" /></div>
+        <ul className="mt-12 space-y-4 text-[11px] text-slate-300"><li className="flex items-center gap-2.5"><span className="size-1.5 rounded-full bg-brand" />p50/p95/p99 latency per endpoint</li><li className="flex items-center gap-2.5"><span className="size-1.5 rounded-full bg-brand" />Error alerts</li><li className="flex items-center gap-2.5"><span className="size-1.5 rounded-full bg-brand" />One-line Express setup</li></ul>
       </div>
       <div className="p-6 sm:p-9">
         <div className="mb-6">
@@ -106,7 +105,6 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
           <Button className="mt-2 w-full" type="submit" disabled={isSubmitting}>{isSubmitting ? (isSignup ? 'Creating account…' : 'Signing in…') : (isSignup ? 'Create account' : 'Sign in')} <LockKeyhole className="size-3.5" /></Button>
         </form>
         <p className="mt-5 text-center text-[10px] text-slate-500">{isSignup ? 'Already have an account?' : 'New to ApiTrace?'} <Link className="font-semibold text-blue-700 hover:underline" to={isSignup ? '/login' : '/signup'}>{isSignup ? 'Sign in' : 'Create an account'}</Link></p>
-        <Card className="mt-5 border-slate-100 bg-slate-50 p-3 text-center text-[9px] text-slate-500">Authentication is managed by the ApiTrace API.</Card>
       </div>
     </div>
   </div>
