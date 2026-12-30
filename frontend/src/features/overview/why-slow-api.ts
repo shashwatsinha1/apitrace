@@ -22,8 +22,8 @@ export interface WhySlowResponse {
 }
 
 export const whySlowApi = {
-  get: (token: string, projectId: string, range: TimeRange) => {
+  get: (projectId: string, range: TimeRange) => {
     const query = new URLSearchParams({ range })
-    return apiRequest<WhySlowResponse>(`/projects/${projectId}/why-slow?${query}`, { token })
+    return apiRequest<WhySlowResponse>(`/projects/${projectId}/why-slow?${query}`)
   },
 }

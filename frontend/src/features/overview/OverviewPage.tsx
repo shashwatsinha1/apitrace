@@ -43,7 +43,7 @@ export function OverviewPage() {
 }
 
 function ProjectOverviewPage({ projectId, projectName, range }: { projectId: string; projectName: string; range: TimeRange }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [data, setData] = useState<ProjectOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -52,12 +52,12 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
   useEffect(() => {
     let active = true
     void Promise.resolve().then(async () => {
-      if (!accessToken) return
+      if (status !== 'authenticated') return
       setLoading(true)
       setError(null)
       setData(null)
       try {
-        const response = await overviewApi.get(accessToken, projectId, range)
+        const response = await overviewApi.get(projectId, range)
         if (active) setData(response)
       } catch (cause) {
         if (active) setError(getErrorMessage(cause, 'overview data'))
@@ -66,7 +66,7 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
       }
     })
     return () => { active = false }
-  }, [accessToken, projectId, range, retryCount])
+  }, [status, projectId, range, retryCount])
 
   if (loading && !data) return <LoadingState label="Loading project activity…" />
   if (error && !data) return <Card><ErrorState title="Overview unavailable" description={error} /><div className="-mt-5 pb-4 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Try again</Button></div></Card>
@@ -89,7 +89,7 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
 }
 
 function AnalyticsPanel({ projectId, range, overview }: { projectId: string; range: TimeRange; overview: ProjectOverview }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [tab, setTab] = useState<'overview' | 'logs'>('overview')
   const [endpoints, setEndpoints] = useState<EndpointMetrics[]>([])
   const [endpointLoading, setEndpointLoading] = useState(true)
@@ -99,11 +99,11 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
   useEffect(() => {
     let active = true
     void Promise.resolve().then(async () => {
-      if (!accessToken) return
+      if (status !== 'authenticated') return
       setEndpointLoading(true)
       setEndpointError(null)
       try {
-        const response = await endpointsApi.list(accessToken, projectId, range)
+        const response = await endpointsApi.list(projectId, range)
         if (active) setEndpoints(response.endpoints)
       } catch (cause) {
         if (active) setEndpointError(getErrorMessage(cause, 'endpoint metrics'))
@@ -112,7 +112,7 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
       }
     })
     return () => { active = false }
-  }, [accessToken, projectId, range, retryCount])
+  }, [status, projectId, range, retryCount])
 
   return <Card className="overflow-hidden">
     <div role="tablist" aria-label="API analytics views" className="flex border-b border-border bg-card px-2 sm:px-4">
@@ -247,7 +247,7 @@ function LatencyBar({ label, value, max, tone }: { label: string; value: number;
 }
 
 function LiveLogs({ projectId }: { projectId: string }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [requests, setRequests] = useState<RequestLog[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -256,11 +256,11 @@ function LiveLogs({ projectId }: { projectId: string }) {
   useEffect(() => {
     let active = true
     void Promise.resolve().then(async () => {
-      if (!accessToken) return
+      if (status !== 'authenticated') return
       setLoading(true)
       setError(null)
       try {
-        const response = await requestsApi.list(accessToken, projectId, { page: 1, method: '', status: '', route: '' })
+        const response = await requestsApi.list(projectId, { page: 1, method: '', status: '', route: '' })
         if (active) setRequests(response.requests)
       } catch (cause) {
         if (active) setError(getErrorMessage(cause, 'request logs'))
@@ -269,7 +269,7 @@ function LiveLogs({ projectId }: { projectId: string }) {
       }
     })
     return () => { active = false }
-  }, [accessToken, projectId, retryCount])
+  }, [status, projectId, retryCount])
 
   return <section><div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Live Logs</h2><p className="mt-1 text-[11px] text-slate-500">Latest requests received by this project</p></div><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Refresh</Button></div>
     {loading && requests.length === 0 ? <LoadingState label="Loading recent requests…" /> : error && requests.length === 0 ? <div><ErrorState title="Request logs unavailable" description={error} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : requests.length === 0 ? <EmptyState title="No requests yet" description="Recent requests will appear here when the project receives traffic." /> : <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-left text-[10px]"><thead><tr className="border-b border-border text-[9px] uppercase tracking-[0.08em] text-slate-500"><th className="px-2 py-2 font-medium">Time</th><th className="px-2 py-2 font-medium">Method</th><th className="px-2 py-2 font-medium">Endpoint</th><th className="px-2 py-2 font-medium">Status</th><th className="px-2 py-2 text-right font-medium">Latency</th></tr></thead><tbody>{requests.slice(0, 12).map((request) => <tr key={request.id} className="border-b border-border/70 last:border-0"><td className="whitespace-nowrap px-2 py-2.5 text-slate-500">{new Date(request.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td><td className="px-2 py-2.5"><MethodBadge method={request.method} /></td><td className="max-w-[280px] truncate px-2 py-2.5 font-mono text-slate-300">{request.route}</td><td className="px-2 py-2.5"><StatusBadge status={request.status_code >= 500 ? 'critical' : request.status_code >= 400 ? 'warning' : 'healthy'} label={String(request.status_code)} /></td><td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-300">{request.response_time_ms.toFixed(1)} ms</td></tr>)}</tbody></table></div>}
@@ -277,7 +277,7 @@ function LiveLogs({ projectId }: { projectId: string }) {
 }
 
 function WhySlowPanel({ projectId, range }: { projectId: string; range: TimeRange }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [data, setData] = useState<WhySlowResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -286,12 +286,12 @@ function WhySlowPanel({ projectId, range }: { projectId: string; range: TimeRang
   useEffect(() => {
     let active = true
     void Promise.resolve().then(async () => {
-      if (!accessToken) return
+      if (status !== 'authenticated') return
       setLoading(true)
       setError(null)
       setData(null)
       try {
-        const response = await whySlowApi.get(accessToken, projectId, range)
+        const response = await whySlowApi.get(projectId, range)
         if (active) setData(response)
       } catch (cause) {
         if (active) setError(getErrorMessage(cause, 'endpoint comparison'))
@@ -300,15 +300,15 @@ function WhySlowPanel({ projectId, range }: { projectId: string; range: TimeRang
       }
     })
     return () => { active = false }
-  }, [accessToken, projectId, range, retryCount])
+  }, [status, projectId, range, retryCount])
 
   return <Card className="p-4 sm:p-5">
     <div className="mb-4"><h2 className="text-sm font-semibold">Why is it slow?</h2><p className="mt-1 text-[11px] leading-5 text-slate-500">Observed changes in p95 latency and error rate for {range.toLowerCase()}, compared with the previous window of the same length.</p></div>
     {loading && !data ? <LoadingState label="Comparing endpoint windows…" /> : error && !data ? <div><ErrorState title="Endpoint comparison unavailable" description={error} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : !data ? null : data.eligible_endpoint_count === 0 ? <div className="rounded-md border border-border bg-muted/45 px-4 py-4"><h3 className="text-xs font-semibold text-foreground">Not enough data yet</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">An endpoint needs at least 10 requests in both the selected range and the previous range before it can be compared.</p></div> : data.slower_endpoints.length === 0 ? <div className="rounded-md border border-border bg-muted/45 px-4 py-4"><h3 className="text-xs font-semibold text-foreground">Nothing got slower</h3><p className="mt-1 text-[11px] leading-5 text-slate-500">No endpoint had a p95 increase of at least 30% and 100 ms in this comparison.</p></div> : <div className="space-y-3">{data.slower_endpoints.map((endpoint) => <article key={`${endpoint.method}:${endpoint.route}`} className="rounded-md border border-border bg-muted/45 p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2"><MethodBadge method={endpoint.method} /><span className="min-w-0 truncate font-mono text-[11px] text-slate-200">{endpoint.route}</span></div>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
-        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">P95 latency</p><p className="mt-1 text-xs font-semibold tabular-nums text-foreground">{endpoint.p95_before_ms.toFixed(1)} ms <span className="text-slate-500">→</span> {endpoint.p95_now_ms.toFixed(1)} ms</p><p className="mt-0.5 text-[10px] text-brand">+{endpoint.p95_change_percent.toFixed(1)}%</p></div>
-        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Rise started</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.rise_started_at ? new Date(endpoint.rise_started_at).toLocaleString() : 'No time bucket crossed the threshold'}</p></div>
+        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">P95 latency</p><p className="mt-1 text-xs font-semibold tabular-nums text-foreground">{endpoint.p95_before_ms.toFixed(1)} ms <span className="text-slate-500">→</span> {endpoint.p95_now_ms.toFixed(1)} ms</p><p className="mt-0.5 text-[10px] text-warning">+{endpoint.p95_change_percent.toFixed(1)}%</p></div>
+        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Rise seen from (approx.)</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.rise_started_at ? new Date(endpoint.rise_started_at).toLocaleString() : 'No time bucket crossed the threshold'}</p></div>
         <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Error rate</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.errors_also_rose ? 'Also rose' : 'Did not rise'}</p><p className="mt-0.5 text-[10px] tabular-nums text-slate-500">{endpoint.error_rate_before.toFixed(2)}% → {endpoint.error_rate_now.toFixed(2)}%</p></div>
       </div>
       <p className="mt-3 border-t border-border/70 pt-2 text-[9px] text-slate-500">{endpoint.request_count_before.toLocaleString()} requests before · {endpoint.request_count_now.toLocaleString()} requests now</p>

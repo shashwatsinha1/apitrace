@@ -25,7 +25,7 @@ export function ApiKeysPage() {
 }
 
 function ProjectApiKeys({ projectId, projectName }: { projectId: string; projectName: string }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [keys, setKeys] = useState<ApiKeyRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -38,12 +38,12 @@ function ProjectApiKeys({ projectId, projectName }: { projectId: string; project
   const [copied, setCopied] = useState(false)
 
   const reload = useCallback(async () => {
-    if (!accessToken) return
+    if (status !== 'authenticated') return
     setLoading(true); setError(null)
-    try { setKeys((await apiKeysApi.list(accessToken, projectId)).api_keys) }
+    try { setKeys((await apiKeysApi.list(projectId)).api_keys) }
     catch (cause) { setError(requestError(cause)) }
     finally { setLoading(false) }
-  }, [accessToken, projectId])
+  }, [status, projectId])
 
   useEffect(() => { void Promise.resolve().then(reload) }, [reload])
 
@@ -55,10 +55,10 @@ function ProjectApiKeys({ projectId, projectName }: { projectId: string; project
 
   const createKey = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!accessToken || saving) return
+    if (status !== 'authenticated' || saving) return
     setSaving(true); setCreating(true); setActionError(null)
     try {
-      const result = await apiKeysApi.create(accessToken, projectId, keyName)
+      const result = await apiKeysApi.create(projectId, keyName)
       setCreating(false)
       setIssued(result)
       setCopied(false)
@@ -68,19 +68,19 @@ function ProjectApiKeys({ projectId, projectName }: { projectId: string; project
   }
 
   const rotateKey = async (record: ApiKeyRecord) => {
-    if (!accessToken || saving || !window.confirm(`Rotate “${record.name}”? The current key will be revoked and stop working.`)) return
+    if (status !== 'authenticated' || saving || !window.confirm(`Rotate “${record.name}”? The current key will be revoked and stop working.`)) return
     setSaving(true); setActionError(null)
     try {
-      const result = await apiKeysApi.rotate(accessToken, projectId, record.id, record.name)
+      const result = await apiKeysApi.rotate(projectId, record.id, record.name)
       setIssued(result); setDialogOpen(true); setCopied(false); await reload()
     } catch (cause) { setActionError(requestError(cause)) }
     finally { setSaving(false) }
   }
 
   const revokeKey = async (record: ApiKeyRecord) => {
-    if (!accessToken || saving || !window.confirm(`Revoke “${record.name}”? This key will stop working.`)) return
+    if (status !== 'authenticated' || saving || !window.confirm(`Revoke “${record.name}”? This key will stop working.`)) return
     setSaving(true); setActionError(null)
-    try { await apiKeysApi.revoke(accessToken, projectId, record.id); await reload() }
+    try { await apiKeysApi.revoke(projectId, record.id); await reload() }
     catch (cause) { setActionError(requestError(cause)) }
     finally { setSaving(false) }
   }

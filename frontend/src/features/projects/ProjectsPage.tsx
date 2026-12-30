@@ -21,7 +21,7 @@ function errorMessage(error: unknown) {
 }
 
 export function ProjectsPage() {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const { projects, projectsLoading, projectsError, reloadProjects, projectId, setProjectId } = useWorkspaceUI()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [name, setName] = useState('')
@@ -33,20 +33,20 @@ export function ProjectsPage() {
   const [editName, setEditName] = useState('')
 
   const openDetails = useCallback(async (project: Project) => {
-    if (!accessToken) return
+    if (status !== 'authenticated') return
     setDetailLoading(true)
     setActionError(null)
-    try { setDetail((await projectsApi.get(accessToken, project.id)).project) }
+    try { setDetail((await projectsApi.get(project.id)).project) }
     catch (error) { setActionError(errorMessage(error)) }
     finally { setDetailLoading(false) }
-  }, [accessToken])
+  }, [status])
 
   const createProject = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!accessToken || saving) return
+    if (status !== 'authenticated' || saving) return
     setSaving(true); setActionError(null)
     try {
-      const project = (await projectsApi.create(accessToken, name)).project
+      const project = (await projectsApi.create(name)).project
       setName(''); setDialogOpen(false)
       await reloadProjects()
       setProjectId(project.id)
@@ -56,17 +56,17 @@ export function ProjectsPage() {
   }
 
   const renameProject = async (id: string) => {
-    if (!accessToken || saving) return
+    if (status !== 'authenticated' || saving) return
     setSaving(true); setActionError(null)
-    try { const updated = (await projectsApi.rename(accessToken, id, editName)).project; setEditingId(null); if (detail?.id === id) setDetail(updated); await reloadProjects() }
+    try { const updated = (await projectsApi.rename(id, editName)).project; setEditingId(null); if (detail?.id === id) setDetail(updated); await reloadProjects() }
     catch (error) { setActionError(errorMessage(error)) }
     finally { setSaving(false) }
   }
 
   const deleteProject = async (project: Project) => {
-    if (!accessToken || saving || !window.confirm(`Delete “${project.name}”?`)) return
+    if (status !== 'authenticated' || saving || !window.confirm(`Delete “${project.name}”?`)) return
     setSaving(true); setActionError(null)
-    try { await projectsApi.remove(accessToken, project.id); if (detail?.id === project.id) setDetail(null); await reloadProjects() }
+    try { await projectsApi.remove(project.id); if (detail?.id === project.id) setDetail(null); await reloadProjects() }
     catch (error) { setActionError(errorMessage(error)) }
     finally { setSaving(false) }
   }

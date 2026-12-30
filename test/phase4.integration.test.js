@@ -18,13 +18,16 @@ let db;
 let server;
 let origin;
 
-async function request(path, { method = "GET", token, body, apiKey, headers = {} } = {}) {
+async function request(path, { method = "GET", token, cookie, csrf, body, apiKey, headers = {} } = {}) {
   const response = await fetch(`${origin}${path}`, {
     method,
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+      ...(path.startsWith("/v1/auth/") && method !== "GET" ? { Origin: "http://localhost:5173" } : {}),
       ...headers,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -57,6 +60,9 @@ after(async () => {
 });
 
 test("Phase 4 auth, project ownership, project keys, scoped ingest and stats", async () => {
+  assert.equal((await request("/v1/auth/login", {
+    method: "POST", body: { email: emailA, password: "wrong-password" }, headers: { Origin: "https://attacker.example" },
+  })).response.status, 403);
   const signupA = await request("/v1/auth/signup", {
     method: "POST",
     body: { name: "Owner A", email: emailA.toUpperCase(), password: passwordA },
@@ -86,11 +92,25 @@ test("Phase 4 auth, project ownership, project keys, scoped ingest and stats", a
   });
   assert.equal(loginA.response.status, 200);
   assert.equal(loginA.response.headers.get("cache-control"), "no-store");
-  const tokenA = loginA.data.access_token;
-  assert.equal(loginA.data.token_type, "Bearer");
-  assert.equal(loginA.data.expires_in, 900);
+  assert.equal(typeof loginA.data.csrf_token, "string");
+  const cookieA = loginA.response.headers.get("set-cookie").split(";")[0];
+  assert.match(loginA.response.headers.get("set-cookie"), /HttpOnly/i);
+  assert.match(loginA.response.headers.get("set-cookie"), /Secure/i);
+  const tokenA = createAccessToken(signupA.data.user.id, tokenSecret);
+  assert.equal((await request("/v1/projects", { method: "POST", cookie: cookieA, body: { name: "Blocked without CSRF" } })).response.status, 403);
+  const cookieProject = await request("/v1/projects", {
+    method: "POST", cookie: cookieA, csrf: loginA.data.csrf_token, body: { name: "Cookie session" },
+    headers: { Origin: "http://localhost:5173" },
+  });
+  assert.equal(cookieProject.response.status, 201);
+  assert.equal((await request(`/v1/projects/${cookieProject.data.project.id}`, { method: "DELETE", token: tokenA })).response.status, 204);
+  const logout = await request("/v1/auth/logout", {
+    method: "POST", cookie: cookieA, csrf: loginA.data.csrf_token, headers: { Origin: "http://localhost:5173" },
+  });
+  assert.equal(logout.response.status, 204);
+  assert.match(logout.response.headers.get("set-cookie"), /Expires=Thu, 01 Jan 1970/i);
 
-  const me = await request("/v1/auth/me", { token: tokenA });
+  const me = await request("/v1/auth/me", { cookie: cookieA });
   assert.equal(me.response.status, 200);
   assert.equal(me.data.user.email, emailA);
   assert.equal("password_hash" in me.data.user, false);
@@ -109,7 +129,7 @@ test("Phase 4 auth, project ownership, project keys, scoped ingest and stats", a
     body: { email: emailB, password: passwordB },
   });
   assert.equal(loginB.response.status, 200);
-  const tokenB = loginB.data.access_token;
+  const tokenB = createAccessToken(signupB.data.user.id, tokenSecret);
 
   const projectAResponse = await request("/v1/projects", {
     method: "POST", token: tokenA, body: { name: "Project A" },

@@ -32,11 +32,11 @@ interface AlertListResponse { rules: AlertRule[]; events: AlertEvent[] }
 interface AlertRuleResponse { rule: AlertRule }
 
 export const alertsApi = {
-  list: (token: string, projectId: string) => apiRequest<AlertListResponse>(`/projects/${projectId}/alerts`, { token }),
-  create: (token: string, projectId: string, input: Pick<AlertRule, 'metric' | 'threshold' | 'window_minutes' | 'minimum_request_count'>) =>
-    apiRequest<AlertRuleResponse>(`/projects/${projectId}/alerts`, { method: 'POST', token, body: input }),
-  setEnabled: (token: string, projectId: string, ruleId: string, enabled: boolean) =>
-    apiRequest<AlertRuleResponse>(`/projects/${projectId}/alerts/${ruleId}`, { method: 'PATCH', token, body: { enabled } }),
-  remove: (token: string, projectId: string, ruleId: string) =>
-    apiRequest<void>(`/projects/${projectId}/alerts/${ruleId}`, { method: 'DELETE', token }),
+  list: (projectId: string) => apiRequest<AlertListResponse>(`/projects/${projectId}/alerts`),
+  create: (projectId: string, input: Pick<AlertRule, 'metric' | 'threshold' | 'window_minutes' | 'minimum_request_count'>) =>
+    apiRequest<AlertRuleResponse>(`/projects/${projectId}/alerts`, { method: 'POST', body: input }),
+  setEnabled: (projectId: string, ruleId: string, enabled: boolean) =>
+    apiRequest<AlertRuleResponse>(`/projects/${projectId}/alerts/${ruleId}`, { method: 'PATCH', body: { enabled } }),
+  remove: (projectId: string, ruleId: string) =>
+    apiRequest<void>(`/projects/${projectId}/alerts/${ruleId}`, { method: 'DELETE' }),
 }

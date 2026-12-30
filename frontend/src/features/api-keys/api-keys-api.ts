@@ -17,8 +17,8 @@ export interface IssuedApiKey extends Omit<ApiKeyRecord, 'last_used_at' | 'revok
 interface ApiKeysResponse { api_keys: ApiKeyRecord[] }
 
 export const apiKeysApi = {
-  list: (token: string, projectId: string) => apiRequest<ApiKeysResponse>(`/projects/${projectId}/keys`, { token }),
-  create: (token: string, projectId: string, name: string) => apiRequest<IssuedApiKey>(`/projects/${projectId}/keys`, { method: 'POST', token, body: { name } }),
-  rotate: (token: string, projectId: string, keyId: string, name: string) => apiRequest<IssuedApiKey>(`/projects/${projectId}/keys/${keyId}/rotate`, { method: 'POST', token, body: { name } }),
-  revoke: (token: string, projectId: string, keyId: string) => apiRequest<void>(`/projects/${projectId}/keys/${keyId}`, { method: 'DELETE', token }),
+  list: (projectId: string) => apiRequest<ApiKeysResponse>(`/projects/${projectId}/keys`),
+  create: (projectId: string, name: string) => apiRequest<IssuedApiKey>(`/projects/${projectId}/keys`, { method: 'POST', body: { name } }),
+  rotate: (projectId: string, keyId: string, name: string) => apiRequest<IssuedApiKey>(`/projects/${projectId}/keys/${keyId}/rotate`, { method: 'POST', body: { name } }),
+  revoke: (projectId: string, keyId: string) => apiRequest<void>(`/projects/${projectId}/keys/${keyId}`, { method: 'DELETE' }),
 }

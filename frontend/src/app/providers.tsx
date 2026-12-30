@@ -5,7 +5,7 @@ import { projectsApi, type Project } from '@/features/projects/projects-api'
 import { WorkspaceUIContext, type TimeRange, type WorkspaceUIContextValue } from './workspace-ui'
 
 export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
-  const { accessToken, status } = useAuth()
+  const { status } = useAuth()
   const [projectId, setProjectIdState] = useState(() => {
     try { return window.localStorage.getItem('apitrace.selected-project') ?? '' } catch { return '' }
   })
@@ -21,11 +21,11 @@ export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const reloadProjects = useCallback(async () => {
-    if (!accessToken) return
+    if (status !== 'authenticated') return
     setProjectsLoading(true)
     setProjectsError(null)
     try {
-      const response = await projectsApi.list(accessToken)
+      const response = await projectsApi.list()
       setProjects(response.projects)
       setProjectIdState((current) => {
         const next = response.projects.some((project) => project.id === current) ? current : response.projects[0]?.id ?? ''
@@ -35,7 +35,7 @@ export function WorkspaceUIProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       setProjectsError(error instanceof ApiError && error.code === 'network_error' ? 'Could not reach the project service. Check your connection and try again.' : 'Could not load projects. Try again.')
     } finally { setProjectsLoading(false) }
-  }, [accessToken])
+  }, [status])
 
   useEffect(() => {
     if (status === 'authenticated') void Promise.resolve().then(reloadProjects)

@@ -6,7 +6,6 @@ export type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated' | 'err
 export interface AuthContextValue {
   status: AuthStatus
   user: AuthUser | null
-  accessToken: string | null
   sessionError: string | null
   login: (input: LoginRequest) => Promise<void>
   logout: () => void

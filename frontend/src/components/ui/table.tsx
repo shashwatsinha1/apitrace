@@ -14,7 +14,7 @@ export function TableBody({ className, ...props }: HTMLAttributes<HTMLTableSecti
 }
 
 export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
-  return <tr className={cn('border-b border-border transition-colors hover:bg-slate-50/70', className)} {...props} />
+  return <tr className={cn('border-b border-border transition-colors hover:bg-muted', className)} {...props} />
 }
 
 export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableCellElement>) {

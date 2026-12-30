@@ -31,7 +31,7 @@ export function AlertsPage() {
 }
 
 function ProjectAlerts({ projectId, projectName }: { projectId: string; projectName: string }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [rules, setRules] = useState<AlertRule[]>([])
   const [events, setEvents] = useState<AlertEvent[]>([])
   const [loading, setLoading] = useState(true)
@@ -46,20 +46,20 @@ function ProjectAlerts({ projectId, projectName }: { projectId: string; projectN
   const [savingRuleId, setSavingRuleId] = useState<string | null>(null)
 
   const reload = useCallback(async () => {
-    if (!accessToken) return
+    if (status !== 'authenticated') return
     setLoading(true); setLoadError(null)
     try {
-      const response = await alertsApi.list(accessToken, projectId)
+      const response = await alertsApi.list(projectId)
       setRules(response.rules); setEvents(response.events)
     } catch (error) { setLoadError(alertError(error)) }
     finally { setLoading(false) }
-  }, [accessToken, projectId])
+  }, [status, projectId])
 
   useEffect(() => { void Promise.resolve().then(reload) }, [reload])
 
   const createRule = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!accessToken || saving) return
+    if (status !== 'authenticated' || saving) return
     const input = {
       metric,
       threshold: Number(threshold),
@@ -68,7 +68,7 @@ function ProjectAlerts({ projectId, projectName }: { projectId: string; projectN
     }
     setSaving(true); setActionError(null)
     try {
-      await alertsApi.create(accessToken, projectId, input)
+      await alertsApi.create(projectId, input)
       setDialogOpen(false)
       await reload()
     } catch (error) { setActionError(alertError(error)) }
@@ -76,17 +76,17 @@ function ProjectAlerts({ projectId, projectName }: { projectId: string; projectN
   }
 
   const toggleRule = async (rule: AlertRule) => {
-    if (!accessToken || savingRuleId) return
+    if (status !== 'authenticated' || savingRuleId) return
     setSavingRuleId(rule.id); setActionError(null)
-    try { await alertsApi.setEnabled(accessToken, projectId, rule.id, !rule.enabled); await reload() }
+    try { await alertsApi.setEnabled(projectId, rule.id, !rule.enabled); await reload() }
     catch (error) { setActionError(alertError(error)) }
     finally { setSavingRuleId(null) }
   }
 
   const deleteRule = async (rule: AlertRule) => {
-    if (!accessToken || savingRuleId || !window.confirm(`Delete this rule: ${ruleText(rule.metric, rule.threshold, rule.window_minutes, rule.minimum_request_count)}?`)) return
+    if (status !== 'authenticated' || savingRuleId || !window.confirm(`Delete this rule: ${ruleText(rule.metric, rule.threshold, rule.window_minutes, rule.minimum_request_count)}?`)) return
     setSavingRuleId(rule.id); setActionError(null)
-    try { await alertsApi.remove(accessToken, projectId, rule.id); await reload() }
+    try { await alertsApi.remove(projectId, rule.id); await reload() }
     catch (error) { setActionError(alertError(error)) }
     finally { setSavingRuleId(null) }
   }

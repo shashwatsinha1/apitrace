@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authApi } from '../src/features/auth/auth-api.ts'
-import { ApiError } from '../src/lib/api-client.ts'
+import { ApiError, apiRequest, setCsrfToken } from '../src/lib/api-client.ts'
 import { validateLogin, validateSignup } from '../src/features/auth/validation.ts'
 import { getRouteAccess } from '../src/app/route-access.ts'
 
@@ -26,23 +26,42 @@ test('signup sends the backend contract and returns its user response', async ()
   }
 })
 
-test('login and current-user requests use the bearer token contract', async () => {
+test('login and current-user requests use same-origin cookie credentials', async () => {
   const calls = []
   globalThis.fetch = async (url, options) => {
     calls.push({ url, options })
-    if (url.endsWith('/login')) return Response.json({ token_type: 'Bearer', access_token: 'opaque-test-token', expires_in: 900, user: { id: '42', name: 'Test User', email: 'user@example.test', created_at: 'now' } })
-    return Response.json({ user: { id: '42', name: 'Test User', email: 'user@example.test', created_at: 'now', updated_at: 'now' } })
+    if (url.endsWith('/login')) return Response.json({ csrf_token: 'csrf-test-token', user: { id: '42', name: 'Test User', email: 'user@example.test', created_at: 'now' } })
+    return Response.json({ csrf_token: 'csrf-test-token', user: { id: '42', name: 'Test User', email: 'user@example.test', created_at: 'now', updated_at: 'now' } })
   }
 
   try {
     const login = await authApi.login({ email: 'user@example.test', password: 'a-long-password' })
-    const current = await authApi.currentUser(login.access_token)
-    assert.equal(login.expires_in, 900)
+    const current = await authApi.currentUser()
+    assert.equal(login.csrf_token, 'csrf-test-token')
     assert.equal(calls[0].url, '/v1/auth/login')
     assert.equal(calls[1].url, '/v1/auth/me')
-    assert.equal(calls[1].options.headers.get('Authorization'), 'Bearer opaque-test-token')
+    assert.equal(calls[1].options.credentials, 'include')
+    assert.equal(calls[1].options.headers.get('Authorization'), null)
     assert.equal(current.user.email, 'user@example.test')
   } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('state-changing API calls carry only the in-memory CSRF token with cookies', async () => {
+  let received
+  setCsrfToken('csrf-test-token')
+  globalThis.fetch = async (_url, options) => {
+    received = options
+    return Response.json({ ok: true })
+  }
+  try {
+    await apiRequest('/projects/1', { method: 'POST', body: { name: 'demo' } })
+    assert.equal(received.credentials, 'include')
+    assert.equal(received.headers.get('X-CSRF-Token'), 'csrf-test-token')
+    assert.equal(received.headers.get('Authorization'), null)
+  } finally {
+    setCsrfToken(null)
     globalThis.fetch = originalFetch
   }
 })
@@ -52,7 +71,7 @@ test('API failures retain backend error code and handle network errors', async (
   try {
     await assert.rejects(authApi.login({ email: 'user@example.test', password: 'wrong' }), (error) => error instanceof ApiError && error.status === 401 && error.code === 'invalid_credentials')
     globalThis.fetch = async () => { throw new Error('offline') }
-    await assert.rejects(authApi.currentUser('token'), (error) => error instanceof ApiError && error.status === 0 && error.code === 'network_error')
+    await assert.rejects(authApi.currentUser(), (error) => error instanceof ApiError && error.status === 0 && error.code === 'network_error')
   } finally {
     globalThis.fetch = originalFetch
   }

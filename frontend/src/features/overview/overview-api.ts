@@ -13,8 +13,8 @@ export interface ProjectOverview {
 }
 
 export const overviewApi = {
-  get: (token: string, projectId: string, range: TimeRange) => {
+  get: (projectId: string, range: TimeRange) => {
     const query = new URLSearchParams({ range })
-    return apiRequest<ProjectOverview>(`/projects/${projectId}/overview?${query}`, { token })
+    return apiRequest<ProjectOverview>(`/projects/${projectId}/overview?${query}`)
   },
 }

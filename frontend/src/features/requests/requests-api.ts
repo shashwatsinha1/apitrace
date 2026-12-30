@@ -25,11 +25,11 @@ export interface RequestLogsPage {
 }
 
 export const requestsApi = {
-  list: (token: string, projectId: string, filters: RequestLogFilters) => {
+  list: (projectId: string, filters: RequestLogFilters) => {
     const query = new URLSearchParams({ page: String(filters.page) })
     if (filters.method) query.set('method', filters.method)
     if (filters.status) query.set('status', filters.status)
     if (filters.route) query.set('route', filters.route)
-    return apiRequest<RequestLogsPage>(`/projects/${projectId}/requests?${query}`, { token })
+    return apiRequest<RequestLogsPage>(`/projects/${projectId}/requests?${query}`)
   },
 }

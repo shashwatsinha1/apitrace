@@ -40,7 +40,7 @@ export function EndpointsPage() {
 }
 
 function EndpointsForProject({ projectId, projectName, range }: { projectId: string; projectName: string; range: TimeRange }) {
-  const { accessToken } = useAuth()
+  const { status } = useAuth()
   const [endpoints, setEndpoints] = useState<EndpointMetrics[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -50,13 +50,13 @@ function EndpointsForProject({ projectId, projectName, range }: { projectId: str
   const [retryCount, setRetryCount] = useState(0)
 
   const load = useCallback(async () => {
-    if (!accessToken) return
+    if (status !== 'authenticated') return
     setLoading(true); setError(null)
-    try { setEndpoints((await endpointsApi.list(accessToken, projectId, range)).endpoints) }
+    try { setEndpoints((await endpointsApi.list(projectId, range)).endpoints) }
     catch (cause) {
       setError(cause instanceof ApiError && cause.code === 'network_error' ? 'Could not reach the endpoints service. Check your connection and try again.' : 'Could not load endpoint metrics. Try again.')
     } finally { setLoading(false) }
-  }, [accessToken, projectId, range])
+  }, [status, projectId, range])
 
   useEffect(() => { void Promise.resolve().then(load) }, [load, retryCount])
 

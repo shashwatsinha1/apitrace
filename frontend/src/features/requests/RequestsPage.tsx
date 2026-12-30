@@ -28,7 +28,7 @@ export function RequestsPage() {
 }
 
 function ProjectRequests({ projectId, projectName }: { projectId: string; projectName: string }) {
-  const { accessToken } = useAuth()
+  const { status: authStatus } = useAuth()
   const [method, setMethod] = useState('all')
   const [status, setStatus] = useState('')
   const [route, setRoute] = useState('')
@@ -41,17 +41,17 @@ function ProjectRequests({ projectId, projectName }: { projectId: string; projec
   useEffect(() => {
     let active = true
     void Promise.resolve().then(async () => {
-      if (!accessToken) return
+      if (authStatus !== 'authenticated') return
       setLoading(true); setError(null)
       try {
-        const response = await requestsApi.list(accessToken, projectId, { page, method: method === 'all' ? '' : method, status, route })
+        const response = await requestsApi.list(projectId, { page, method: method === 'all' ? '' : method, status, route })
         if (active) setResult(response)
       } catch (cause) {
         if (active) setError(cause instanceof ApiError && cause.code === 'network_error' ? 'Could not reach the request log service. Check your connection and try again.' : 'Could not load request logs. Try again.')
       } finally { if (active) setLoading(false) }
     })
     return () => { active = false }
-  }, [accessToken, method, page, projectId, reloadTick, route, status])
+  }, [authStatus, method, page, projectId, reloadTick, route, status])
 
   const changeMethod = (value: string) => { setMethod(value); setPage(1) }
   const changeStatus = (value: string) => { setStatus(value); setPage(1) }

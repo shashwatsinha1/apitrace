@@ -12,9 +12,9 @@ interface ProjectsResponse { projects: Project[] }
 interface ProjectResponse { project: Project }
 
 export const projectsApi = {
-  list: (token: string) => apiRequest<ProjectsResponse>('/projects', { token }),
-  get: (token: string, id: string) => apiRequest<ProjectResponse>(`/projects/${id}`, { token }),
-  create: (token: string, name: string) => apiRequest<ProjectResponse>('/projects', { method: 'POST', token, body: { name } }),
-  rename: (token: string, id: string, name: string) => apiRequest<ProjectResponse>(`/projects/${id}`, { method: 'PATCH', token, body: { name } }),
-  remove: (token: string, id: string) => apiRequest<void>(`/projects/${id}`, { method: 'DELETE', token }),
+  list: () => apiRequest<ProjectsResponse>('/projects'),
+  get: (id: string) => apiRequest<ProjectResponse>(`/projects/${id}`),
+  create: (name: string) => apiRequest<ProjectResponse>('/projects', { method: 'POST', body: { name } }),
+  rename: (id: string, name: string) => apiRequest<ProjectResponse>(`/projects/${id}`, { method: 'PATCH', body: { name } }),
+  remove: (id: string) => apiRequest<void>(`/projects/${id}`, { method: 'DELETE' }),
 }

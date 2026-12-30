@@ -19,8 +19,8 @@ interface EndpointsResponse {
 }
 
 export const endpointsApi = {
-  list: (token: string, projectId: string, range: TimeRange) => {
+  list: (projectId: string, range: TimeRange) => {
     const query = new URLSearchParams({ range })
-    return apiRequest<EndpointsResponse>(`/projects/${projectId}/endpoints?${query}`, { token })
+    return apiRequest<EndpointsResponse>(`/projects/${projectId}/endpoints?${query}`)
   },
 }

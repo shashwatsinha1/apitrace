@@ -1,9 +1,10 @@
 import express from "express";
 import pg from "pg";
 import { pathToFileURL } from "node:url";
-import { createAuthMiddleware, createAuthRouter } from "./lib/auth.js";
+import { createAuthMiddleware, createAuthRouter, createCsrfMiddleware } from "./lib/auth.js";
 import { createAlertEvaluator, createAlertRouter } from "./lib/alerts.js";
 import { readApiKeyPrefix, verifyProjectApiKey } from "./lib/api-keys.js";
+import { consumeRateLimit, hashRateLimitKey } from "./lib/rate-limit.js";
 import { createProjectRouter, getProjectStats } from "./lib/projects.js";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -27,7 +28,7 @@ function bearerValue(req) {
   return match?.[1] ?? null;
 }
 
-function createIngestAuthentication(db) {
+export function createIngestAuthentication(db, rateLimitSecret = process.env.AUTH_TOKEN_SECRET) {
   return async (req, res, next) => {
     const key = bearerValue(req);
     const prefix = readApiKeyPrefix(key);
@@ -46,6 +47,16 @@ function createIngestAuthentication(db) {
         [candidate.id],
       );
       if (touch.rows.length === 0) return res.status(401).json({ error: "unauthorized" });
+      const rate = await consumeRateLimit(db, {
+        scope: "ingest_key",
+        keyHash: hashRateLimitKey(rateLimitSecret, "ingest_key", String(candidate.id)),
+        limit: 600,
+        windowSeconds: 60,
+      });
+      if (!rate.allowed) {
+        res.set("Retry-After", String(rate.retryAfterSeconds));
+        return res.status(429).json({ error: "rate_limited" });
+      }
       req.ingestProjectId = touch.rows[0].project_id;
       return next();
     } catch {
@@ -61,15 +72,21 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   }
 
   const app = express();
+  const configuredOrigins = process.env.FRONTEND_ORIGINS;
+  if (process.env.NODE_ENV === "production" && !configuredOrigins) {
+    throw new Error("FRONTEND_ORIGINS must list the deployed Vercel origin in production.");
+  }
+  const allowedOrigins = new Set((configuredOrigins ?? "http://localhost:5173,http://127.0.0.1:5173")
+    .split(",").map((origin) => origin.trim()).filter(Boolean));
   app.disable("x-powered-by");
   app.use(express.json({ limit: "256kb" }));
 
   const requireAuth = createAuthMiddleware(tokenSecret);
-  app.use("/v1/auth", createAuthRouter({ db, tokenSecret }));
-  app.use("/v1/projects", requireAuth, createProjectRouter(db));
-  app.use("/v1/projects", requireAuth, createAlertRouter(db));
+  app.use("/v1/auth", createAuthRouter({ db, tokenSecret, allowedOrigins }));
+  app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db));
+  app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createAlertRouter(db));
 
-  app.post("/v1/ingest", createIngestAuthentication(db), async (req, res) => {
+  app.post("/v1/ingest", createIngestAuthentication(db, tokenSecret), async (req, res) => {
     const logs = req.body;
     if (!validRequestLogs(logs)) return res.status(400).json({ error: "bad_data" });
 
@@ -104,7 +121,7 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   return app;
 }
 
-export function startMonitor(port = 4000, host = "127.0.0.1") {
+export function startMonitor(port = Number(process.env.PORT) || 4000, host = process.env.HOST || "0.0.0.0") {
   const app = createMonitorApp();
   const alertEvaluator = createAlertEvaluator(pool);
   alertEvaluator.start(60_000);

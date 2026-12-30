@@ -17,10 +17,14 @@ export class ApiError extends Error {
 }
 
 const apiBaseUrl = (import.meta.env?.VITE_API_BASE_URL || '/v1').replace(/\/$/, '')
+let csrfToken: string | null = null
+
+export function setCsrfToken(token: string | null) {
+  csrfToken = token
+}
 
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
-  token?: string
   body?: unknown
   signal?: AbortSignal
 }
@@ -28,16 +32,18 @@ export interface ApiRequestOptions {
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   if (options.body !== undefined) headers.set('Content-Type', 'application/json')
-  if (options.token) headers.set('Authorization', `Bearer ${options.token}`)
+  const method = options.method ?? 'GET'
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) headers.set('X-CSRF-Token', csrfToken)
 
   let response: Response
   let text: string
   try {
     response = await fetch(`${apiBaseUrl}${path}`, {
-      method: options.method ?? 'GET',
+      method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       cache: 'no-store',
+      credentials: 'include',
       signal: options.signal,
     })
     text = await response.text()
