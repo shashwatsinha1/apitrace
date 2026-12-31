@@ -24,6 +24,7 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/apitrace_ci
       AUTH_TOKEN_SECRET: ci-only-dummy-auth-secret-with-at-least-32-bytes
+      WEBHOOK_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       FRONTEND_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
       NODE_ENV: test
     steps:

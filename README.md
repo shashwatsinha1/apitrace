@@ -27,7 +27,9 @@ The backend listens on port 4000 locally. In another terminal, run `npm run dev`
 
 ## Slack alerts
 
-Set the server environment variable `SLACK_WEBHOOK_URL` to a Slack incoming webhook URL to receive a message when an alert starts firing and when it resolves. Leave it empty to disable Slack notifications. This is one server-wide channel, so it receives alerts from every user's projects. Keep the webhook URL private.
+Each project can optionally send alert notifications to its own Slack incoming webhook. Configure, test, or remove a project's webhook from that project's details. Only its owner can manage the setting. Messages are sent when an alert starts firing and when it resolves, and include the project name.
+
+Set `WEBHOOK_ENCRYPTION_KEY` on the server to a base64 encoded, randomly generated 32-byte key before configuring Slack webhooks. For example, generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. If the key is missing or invalid, the server still starts, but Slack settings and delivery are disabled. Webhooks are encrypted with AES-256-GCM and bound to their project ID. There is no key rotation tooling; if the key changes, users must re-enter their project webhooks. The server accepts only HTTPS Slack incoming webhook URLs on `hooks.slack.com`.
 
 ## Authentication and limits
 

@@ -7,6 +7,7 @@ import { readApiKeyPrefix, verifyProjectApiKey } from "./lib/api-keys.js";
 import { consumeRateLimit, hashRateLimitKey } from "./lib/rate-limit.js";
 import { createProjectRouter, getProjectStats } from "./lib/projects.js";
 import { createRequestLogRetentionJob } from "./lib/request-log-retention.js";
+import { createWebhookCipher, parseWebhookEncryptionKey } from "./lib/webhook-crypto.js";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 pool.on("error", (error) => console.error("Database pool error:", error.code ?? "unknown"));
@@ -66,7 +67,9 @@ export function createIngestAuthentication(db, rateLimitSecret = process.env.AUT
   };
 }
 
-export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOKEN_SECRET } = {}) {
+export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOKEN_SECRET,
+  webhookCipher = createWebhookCipher(parseWebhookEncryptionKey(process.env.WEBHOOK_ENCRYPTION_KEY)),
+  slackFetchImpl = globalThis.fetch } = {}) {
   if (!process.env.DATABASE_URL && db === pool) throw new Error("DATABASE_URL is required.");
   if (typeof tokenSecret !== "string" || Buffer.byteLength(tokenSecret, "utf8") < 32) {
     throw new Error("AUTH_TOKEN_SECRET must contain at least 32 bytes.");
@@ -85,7 +88,7 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   const requireAuth = createAuthMiddleware(tokenSecret);
   app.use("/v1/auth", createAuthRouter({ db, tokenSecret, allowedOrigins }));
   app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db));
-  app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createAlertRouter(db));
+  app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createAlertRouter(db, { webhookCipher, tokenSecret, fetchImpl: slackFetchImpl }));
 
   app.post("/v1/ingest", createIngestAuthentication(db, tokenSecret), async (req, res) => {
     const logs = req.body;
@@ -124,7 +127,8 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
 
 export function startMonitor(port = Number(process.env.PORT) || 4000, host = process.env.HOST || "0.0.0.0") {
   const app = createMonitorApp();
-  const alertEvaluator = createAlertEvaluator(pool);
+  const webhookCipher = createWebhookCipher(parseWebhookEncryptionKey(process.env.WEBHOOK_ENCRYPTION_KEY));
+  const alertEvaluator = createAlertEvaluator(pool, { webhookCipher });
   const retentionJob = createRequestLogRetentionJob(pool);
   alertEvaluator.start(60_000);
   void retentionJob.start();
