@@ -30,8 +30,9 @@ function createFakeDb(rules = [baseRule]) {
           }
           if (sql.includes("SELECT COUNT(*)::int AS request_count")) {
             const rule = rules.find((item) => item.project_id === values[0]);
+            const statsKey = `${rule?.id}:${values[2] ?? "project"}:${values[3] ?? ""}`;
             if (failedRules.has(rule?.id)) throw Object.assign(new Error("query failed"), { code: "TEST_FAILURE" });
-            return { rows: [stats.get(rule.id) ?? { request_count: 0, error_rate: 0, p95_latency: 0 }] };
+            return { rows: [stats.get(statsKey) ?? stats.get(rule.id) ?? { request_count: 0, error_rate: 0, p95_latency: 0 }] };
           }
           if (sql.includes("SELECT id FROM alert_events")) {
             const event = events.get(values[0]);
@@ -41,7 +42,7 @@ function createFakeDb(rules = [baseRule]) {
             const ruleId = values[1];
             let inserted;
             if (!events.has(ruleId) || events.get(ruleId).resolved_at) {
-              inserted = { id: String(nextEventId++), project_id: values[0], metric: values[2], threshold: values[3], window_minutes: values[4], observed_value: values[6], request_count: values[7], resolved_at: null };
+              inserted = { id: String(nextEventId++), project_id: values[0], metric: values[2], threshold: values[3], window_minutes: values[4], endpoint_method: values[6], endpoint_route: values[7], observed_value: values[8], request_count: values[9], resolved_at: null };
               events.set(ruleId, inserted);
             }
             return { rows: inserted ? [inserted] : [] };
@@ -146,4 +147,37 @@ test("alert evaluator does not overlap checks and isolates a failing rule", asyn
   assert.equal(listCount, 1);
   release();
   assert.equal(await first, true);
+});
+
+test("endpoint alert evaluation filters requests and snapshots the endpoint in events", async () => {
+  const endpointRule = { ...baseRule, endpoint_method: "GET", endpoint_route: "/payments/:id" };
+  const fake = createFakeDb([endpointRule]);
+  const targeted = `${endpointRule.id}:GET:${endpointRule.endpoint_route}`;
+  fake.stats.set(targeted, { request_count: 7, error_rate: 15, p95_latency: 120 });
+  const cipher = createWebhookCipher(Buffer.alloc(32, 5));
+  fake.projects.get("22").slack_webhook_encrypted = cipher.encrypt("22", "https://hooks.slack.com/services/T/B/endpoint");
+  const messages = [];
+  let aggregateValues;
+  const originalConnect = fake.db.connect;
+  fake.db.connect = async () => {
+    const client = await originalConnect();
+    const query = client.query;
+    client.query = async (sql, values) => {
+      if (sql.includes("SELECT COUNT(*)::int AS request_count")) aggregateValues = values;
+      return query(sql, values);
+    };
+    return client;
+  };
+  await createAlertEvaluator(fake.db, {
+    webhookCipher: cipher,
+    fetchImpl: async (_url, options) => { messages.push(JSON.parse(options.body).text); return { ok: true }; },
+    onRuleError: () => assert.fail("targeted rule should evaluate"),
+  }).runOnce();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(aggregateValues, [baseRule.project_id, baseRule.window_minutes, "GET", "/payments/:id"]);
+  const event = fake.events.get(baseRule.id);
+  assert.equal(event.endpoint_method, "GET");
+  assert.equal(event.endpoint_route, "/payments/:id");
+  assert.equal(event.observed_value, 15);
+  assert.match(messages[0], /GET \/payments\/:id/);
 });

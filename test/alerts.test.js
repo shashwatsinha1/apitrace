@@ -14,6 +14,7 @@ const db = {
     if (sql.includes("SELECT id FROM projects")) return { rows: values[1] === "1" ? [{ id: projectId }] : [] };
     if (sql.includes("FROM alert_rules WHERE project_id")) return { rows: [] };
     if (sql.includes("FROM alert_events WHERE project_id")) return { rows: [] };
+    if (sql.includes("SELECT DISTINCT method, route FROM request_logs")) return { rows: [{ method: "GET", route: "/orders" }] };
     if (sql.includes("INSERT INTO alert_rules")) return { rows: [{
       id: ruleId, project_id: projectId, metric: values[1], threshold: values[2],
       window_minutes: values[3], minimum_request_count: values[4], enabled: true,
@@ -25,10 +26,11 @@ const db = {
       async query(sql, values) {
         calls.push({ sql, values });
         if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
+        if (sql.includes("SELECT 1 FROM request_logs")) return { rows: values[2] === "/orders" ? [{ "?column?": 1 }] : [] };
         if (sql.includes("COUNT(*)::int AS count FROM alert_rules")) return { rows: [{ count: 0 }] };
         if (sql.includes("INSERT INTO alert_rules")) return { rows: [{
           id: ruleId, project_id: projectId, metric: values[1], threshold: values[2],
-          window_minutes: values[3], minimum_request_count: values[4], enabled: true,
+          window_minutes: values[3], minimum_request_count: values[4], endpoint_method: values[5], endpoint_route: values[6], enabled: true,
         }] };
         if (sql.includes("SELECT id FROM projects")) return { rows: values[1] === "1" ? [{ id: projectId }] : [] };
         if (sql.includes("SELECT id FROM alert_rules")) return { rows: [{ id: ruleId }] };
@@ -82,6 +84,33 @@ test("alert routes authenticate and scope reads and writes to the project owner"
   });
   assert.equal(created.status, 201);
   assert.equal((await created.json()).rule.id, ruleId);
+  const endpoints = await fetch(`${origin}/v1/projects/${projectId}/alert-endpoints`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.deepEqual((await endpoints.json()).endpoints, [{ method: "GET", route: "/orders" }]);
+  const invalidTarget = await fetch(`${origin}/v1/projects/${projectId}/alerts`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ metric: "error_rate", threshold: 5, window_minutes: 5, minimum_request_count: 20, endpoint_method: "GET" }),
+  });
+  assert.equal(invalidTarget.status, 400);
+  for (const endpoint of [
+    { endpoint_method: "get", endpoint_route: "/orders" },
+    { endpoint_method: "GET", endpoint_route: "/missing" },
+    { endpoint_method: "GET", endpoint_route: "/orders?secret=yes" },
+  ]) {
+    const invalidEndpoint = await fetch(`${origin}/v1/projects/${projectId}/alerts`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ metric: "error_rate", threshold: 5, window_minutes: 5, minimum_request_count: 20, ...endpoint }),
+    });
+    assert.equal(invalidEndpoint.status, 400);
+    assert.deepEqual(await invalidEndpoint.json(), { error: "invalid_alert_endpoint" });
+  }
+  const endpointRule = await fetch(`${origin}/v1/projects/${projectId}/alerts`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ metric: "error_rate", threshold: 5, window_minutes: 5, minimum_request_count: 20, endpoint_method: "GET", endpoint_route: "/orders" }),
+  });
+  assert.equal(endpointRule.status, 201);
+  const endpointRuleBody = await endpointRule.json();
+  assert.equal(endpointRuleBody.rule.endpoint_method, "GET");
+  assert.equal(endpointRuleBody.rule.endpoint_route, "/orders");
   const disabled = await fetch(`${origin}/v1/projects/${projectId}/alerts/${ruleId}`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
