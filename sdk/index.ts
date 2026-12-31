@@ -217,6 +217,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
         });
         if (!response.ok) {
           lastReason = `ingest returned HTTP ${response.status}`;
+          if (response.status === 429) return;
           if (response.status < 500) {
             report("error", `dropping ${batch.length} request log(s): ${lastReason}`);
             return;
@@ -225,7 +226,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
         }
         return;
       } catch (error) {
-        lastReason = error instanceof Error ? error.message : String(error);
+        lastReason = "network request failed";
         const timeLeft = Math.min(retryDeadline, shutdownDeadlineMs ?? Number.POSITIVE_INFINITY) - Date.now();
         if (timeLeft <= 0) break;
         await sleep(Math.min(BASE_BACKOFF_MS * 2 ** Math.min(attempt, 10), MAX_BACKOFF_MS, timeLeft));
@@ -243,8 +244,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     if (batch.length === 0) return Promise.resolve();
     const current = sendBatch(batch)
       .catch((error: unknown) => {
-        const reason = error instanceof Error ? error.message : String(error);
-        report("error", `unexpected send failure: ${reason}`);
+        report("error", "unexpected send failure.");
       })
       .finally(() => {
         if (flushPromise === current) flushPromise = undefined;
@@ -321,14 +321,12 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
               queue.push(log);
               if (queue.length >= batchSize) void flushOne();
             } catch (error) {
-              const reason = error instanceof Error ? error.message : String(error);
-              report("error", `failed to record a request: ${reason}`);
+              report("error", "failed to record a request.");
             }
           });
         }
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        report("error", `middleware instrumentation failed: ${reason}`);
+        report("error", "middleware instrumentation failed.");
       }
     }
     next();

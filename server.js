@@ -8,12 +8,14 @@ import { consumeRateLimit, hashRateLimitKey } from "./lib/rate-limit.js";
 import { createProjectRouter, getProjectStats } from "./lib/projects.js";
 import { createRequestLogRetentionJob } from "./lib/request-log-retention.js";
 import { createWebhookCipher, parseWebhookEncryptionKey } from "./lib/webhook-crypto.js";
+import { LIMITS } from "./lib/limits.js";
+import { logger } from "./lib/logger.js";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-pool.on("error", (error) => console.error("Database pool error:", error.code ?? "unknown"));
+pool.on("error", (error) => logger.error("database_pool_error", { errorCode: error?.code }));
 
 function validRequestLogs(logs) {
-  return Array.isArray(logs) && logs.length <= 500 && logs.every((log) => {
+  return Array.isArray(logs) && logs.length <= LIMITS.maxIngestLogsPerRequest && logs.every((log) => {
     const hasValidTimestamp = log?.at === undefined ||
       (typeof log.at === "string" && Number.isFinite(Date.parse(log.at)));
     const hasValidIp = log?.ip === undefined ||
@@ -52,8 +54,8 @@ export function createIngestAuthentication(db, rateLimitSecret = process.env.AUT
       const rate = await consumeRateLimit(db, {
         scope: "ingest_key",
         keyHash: hashRateLimitKey(rateLimitSecret, "ingest_key", String(candidate.id)),
-        limit: 600,
-        windowSeconds: 60,
+        limit: LIMITS.ingestRequestsPerApiKey,
+        windowSeconds: LIMITS.ingestRequestWindowSeconds,
       });
       if (!rate.allowed) {
         res.set("Retry-After", String(rate.retryAfterSeconds));
@@ -85,6 +87,28 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   app.disable("x-powered-by");
   app.use(express.json({ limit: "256kb" }));
 
+  app.get("/health", (_req, res) => res.set("Cache-Control", "no-store").json({ status: "ok" }));
+  let readyCacheUntil = 0;
+  let readyCacheStatus = 503;
+  let readyQuery;
+  app.get("/health/ready", async (_req, res) => {
+    if (Date.now() >= readyCacheUntil) {
+      if (!readyQuery) {
+        readyQuery = Promise.resolve().then(() => db.query("SELECT 1")).then(() => {
+          readyCacheStatus = 200;
+        }).catch(() => {
+          readyCacheStatus = 503;
+        }).finally(() => {
+          readyCacheUntil = Date.now() + LIMITS.readyCheckCacheMs;
+          readyQuery = undefined;
+        });
+      }
+      await readyQuery;
+    }
+    res.set("Cache-Control", "no-store");
+    return res.status(readyCacheStatus).json({ status: readyCacheStatus === 200 ? "ready" : "unavailable" });
+  });
+
   const requireAuth = createAuthMiddleware(tokenSecret);
   app.use("/v1/auth", createAuthRouter({ db, tokenSecret, allowedOrigins }));
   app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db));
@@ -94,8 +118,31 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
     const logs = req.body;
     if (!validRequestLogs(logs)) return res.status(400).json({ error: "bad_data" });
 
+    if (logs.length === 0) return res.sendStatus(202);
+
     try {
-      await db.query(
+      const client = await db.connect();
+      try {
+        await client.query("BEGIN");
+        const quota = await client.query(
+          `INSERT INTO project_daily_ingest_usage (project_id, usage_date, logs_used)
+           VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2)
+           ON CONFLICT (project_id, usage_date) DO UPDATE SET
+             logs_used = project_daily_ingest_usage.logs_used + EXCLUDED.logs_used,
+             updated_at = now()
+           WHERE project_daily_ingest_usage.logs_used + EXCLUDED.logs_used <= $3
+           RETURNING logs_used`,
+          [req.ingestProjectId, logs.length, LIMITS.logsPerProjectPerUtcDay],
+        );
+        if (quota.rows.length === 0) {
+          await client.query("ROLLBACK");
+          const now = new Date();
+          const midnightUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+          const retryAfterSeconds = Math.max(1, Math.ceil((midnightUtc - now.getTime()) / 1000));
+          res.set("Retry-After", String(retryAfterSeconds));
+          return res.status(429).json({ error: "daily_project_quota_exceeded" });
+        }
+        await client.query(
         `INSERT INTO request_logs (project_id, method, route, status_code, response_time_ms, created_at, ip)
          SELECT $1, m, r, s, t, COALESCE(a, now()), i
          FROM unnest($2::text[], $3::text[], $4::int[], $5::double precision[], $6::timestamptz[], $7::text[])
@@ -104,6 +151,11 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
           logs.map((log) => log.status), logs.map((log) => log.ms), logs.map((log) => log.at ?? null),
           logs.map((log) => log.ip ?? null)],
       );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally { client.release(); }
       return res.sendStatus(202);
     } catch {
       return res.status(500).json({ error: "internal_error" });
@@ -135,7 +187,7 @@ export function startMonitor(port = Number(process.env.PORT) || 4000, host = pro
   const server = app.listen(port, host, () => {
     const address = server.address();
     const actualPort = address && typeof address === "object" ? address.port : port;
-    console.log(`Monitor: http://${host}:${actualPort}`);
+    logger.info("server_started", { port: actualPort });
   });
   server.once("close", () => {
     alertEvaluator.stop();

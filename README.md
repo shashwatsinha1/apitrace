@@ -35,7 +35,9 @@ Set `WEBHOOK_ENCRYPTION_KEY` on the server to a base64 encoded, randomly generat
 
 Dashboard login uses an HttpOnly, Secure, SameSite=Lax cookie. The frontend keeps a CSRF token in memory and sends it on state-changing requests. Login and signup also check the request Origin. The ingest endpoint is separate and uses only a project API key.
 
-Limits are stored in PostgreSQL and keyed by HMAC hashes, not by forwarded IP headers: signup allows 5 attempts per account per 15 minutes, login allows 10 per account per 15 minutes, and ingest allows 600 requests per project API key per minute. A successful login clears that account's failed-login bucket.
+Limits are defined in `lib/limits.js`. Signup allows 5 attempts per normalized email per 15 minutes, login allows 10 per email per 15 minutes, and ingest allows 600 requests per project API key per minute. Projects are capped at 5 per user, active API keys at 5 per project, enabled alert rules at 10 per project, and ingested request logs at 5,000 per project per UTC day. Existing resources over a cap remain usable; the cap blocks additional creation. A daily ingest quota response is HTTP 429 with `Retry-After` set to the next UTC day. A successful login clears that account's failed-login bucket. Signup does not use an IP limit because this deployment does not currently establish a verified trusted proxy chain to the Render origin.
+
+`GET /health` is a database-independent liveness check. `GET /health/ready` checks PostgreSQL and caches the result briefly to avoid probing the database on every monitor request. Operational logs are structured JSON and use an allowlist of safe fields.
 
 ## SDK
 
