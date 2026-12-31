@@ -9,6 +9,7 @@ import { createProjectRouter, getProjectStats } from "./lib/projects.js";
 import { createRequestLogRetentionJob } from "./lib/request-log-retention.js";
 import { createWebhookCipher, parseWebhookEncryptionKey } from "./lib/webhook-crypto.js";
 import { LIMITS } from "./lib/limits.js";
+import { createAuthenticatedUserRateLimiter } from "./lib/authenticated-rate-limit.js";
 import { logger } from "./lib/logger.js";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
@@ -70,6 +71,7 @@ export function createIngestAuthentication(db, rateLimitSecret = process.env.AUT
 }
 
 export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOKEN_SECRET,
+  authenticatedUserLimiter = createAuthenticatedUserRateLimiter(),
   webhookCipher = createWebhookCipher(parseWebhookEncryptionKey(process.env.WEBHOOK_ENCRYPTION_KEY)),
   slackFetchImpl = globalThis.fetch } = {}) {
   if (!process.env.DATABASE_URL && db === pool) throw new Error("DATABASE_URL is required.");
@@ -110,9 +112,10 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   });
 
   const requireAuth = createAuthMiddleware(tokenSecret);
-  app.use("/v1/auth", createAuthRouter({ db, tokenSecret, allowedOrigins }));
-  app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db));
-  app.use("/v1/projects", requireAuth, createCsrfMiddleware(tokenSecret, allowedOrigins), createAlertRouter(db, { webhookCipher, tokenSecret, fetchImpl: slackFetchImpl }));
+  app.use("/v1/auth", createAuthRouter({ db, tokenSecret, allowedOrigins, authenticatedUserLimiter }));
+  app.use("/v1/projects", requireAuth, authenticatedUserLimiter,
+    createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db),
+    createAlertRouter(db, { webhookCipher, tokenSecret, fetchImpl: slackFetchImpl }));
 
   app.post("/v1/ingest", createIngestAuthentication(db, tokenSecret), async (req, res) => {
     const logs = req.body;
@@ -162,7 +165,7 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
     }
   });
 
-  app.get("/stats", requireAuth, async (req, res) => {
+  app.get("/stats", requireAuth, authenticatedUserLimiter, async (req, res) => {
     const result = await getProjectStats(db, req.auth.id, req.query.project_id);
     return res.status(result.status).json(result.body);
   });
