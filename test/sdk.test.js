@@ -308,6 +308,31 @@ test("does not retry client errors", async () => {
   }
 });
 
+test("drops daily quota 429 responses quietly and keeps the host request synchronous", async () => {
+  let attempts = 0;
+  const output = [];
+  await withFetch(async () => { attempts += 1; return { ok: false, status: 429 }; }, async () => {
+    const originalError = console.error;
+    const originalWarn = console.warn;
+    console.error = (...values) => output.push(values.join(" "));
+    console.warn = (...values) => output.push(values.join(" "));
+    const middleware = localApiTracker({ apiKey: "quota-test-key", batchSize: 1 });
+    try {
+      const started = Date.now();
+      assert.equal(record(middleware), true);
+      assert.ok(Date.now() - started < 100);
+      await waitFor(() => attempts === 1);
+      await middleware.flush();
+      assert.deepEqual(output, []);
+      assert.equal(attempts, 1);
+    } finally {
+      console.error = originalError;
+      console.warn = originalWarn;
+      await middleware.shutdown();
+    }
+  });
+});
+
 test("API keys are not included in SDK failure logs", async () => {
   const apiKey = "never-log-this-api-key";
   const output = [];

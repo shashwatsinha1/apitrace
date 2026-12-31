@@ -24,6 +24,12 @@ const db = {
     return {
       async query(sql, values) {
         calls.push({ sql, values });
+        if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) return { rows: [] };
+        if (sql.includes("COUNT(*)::int AS count FROM alert_rules")) return { rows: [{ count: 0 }] };
+        if (sql.includes("INSERT INTO alert_rules")) return { rows: [{
+          id: ruleId, project_id: projectId, metric: values[1], threshold: values[2],
+          window_minutes: values[3], minimum_request_count: values[4], enabled: true,
+        }] };
         if (sql.includes("SELECT id FROM projects")) return { rows: values[1] === "1" ? [{ id: projectId }] : [] };
         if (sql.includes("SELECT id FROM alert_rules")) return { rows: [{ id: ruleId }] };
         if (sql.startsWith("UPDATE alert_rules")) return { rows: [{
