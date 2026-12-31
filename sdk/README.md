@@ -8,41 +8,49 @@ Express middleware that records request performance and sends batches to ApiTrac
 npm install apitrace-sdk
 ```
 
-## Use
+## Quick start
 
-Create a project API key in ApiTrace, then keep it in an environment variable:
+Create a project in the [ApiTrace dashboard](https://apitrace.vercel.app), create a project API key, and keep the key in an environment variable.
 
 ```js
 import express from 'express'
 import { apiTracker } from 'apitrace-sdk'
 
 const app = express()
-app.use(apiTracker({ apiKey: process.env.APITRACE_API_KEY }))
+
+app.use(apiTracker({
+  apiKey: process.env.APITRACE_API_KEY,
+  trackerUrl: 'https://apitrace-api-f9lq.onrender.com',
+}))
 
 app.get('/users/:id', (req, res) => res.json({ id: req.params.id }))
 app.listen(3000)
 ```
 
-By default the SDK sends data to `https://apitrace-api-f9lq.onrender.com`. Set `trackerUrl` to override it, for example `http://127.0.0.1:4000` for a local backend.
+The hosted backend URL shown above is the default; `trackerUrl` can point to a local or other compatible backend.
 
 ## Options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `apiKey` | Required | Project API key. |
-| `trackerUrl` | ApiTrace Render API | Ingest server base URL. |
-| `batchSize` | `50` | Number of records that starts a flush (maximum `500`; payloads stay below 256 KB). |
-| `flushIntervalMs` | `5000` | Maximum time before a partial batch is flushed. |
-| `ignorePaths` | `[]` | Paths, including subpaths, to skip. |
-| `maskIp` | `false` | Zeroes the last IPv4 octet or last four IPv6 groups. |
+| `apiKey` | Required | Project API key sent as a bearer token. |
+| `trackerUrl` | `https://apitrace-api-f9lq.onrender.com` | Ingest server base URL. Trailing slashes are removed. |
+| `batchSize` | `50` | Queue size that starts a flush. Must be an integer from 1 to 500. |
+| `flushIntervalMs` | `5000` | Interval, in milliseconds, for flushing a partial batch. Must be a positive integer. |
+| `ignorePaths` | `[]` | Paths and their subpaths to skip. Each path must start with `/`. |
+| `maskIp` | `false` | Masks the last IPv4 octet or last four IPv6 groups before sending. |
 | `enabled` | `true` | Set to `false` to disable collection. |
 
-The middleware also exposes `flush()` and `shutdown()` for best-effort delivery when managing application shutdown.
+The SDK also limits a serialized payload to 240 KiB and keeps at most 1,000 queued request logs. If the queue is full, it drops the oldest log.
 
-Delivery retries network errors, request timeouts, and server errors with backoff for up to about 90 seconds. Client errors such as HTTP 400 and 401 are not retried. Retries run in the background and do not delay the host application's requests; shutdown keeps its bounded best-effort flush.
+## What the SDK records
 
-## Data collected
+For each finished Express request, the SDK records the HTTP method, Express route pattern, response status, elapsed milliseconds, timestamp, and client IP when available. `maskIp: true` masks the IP before it is sent. Request bodies, headers, and query strings are not collected.
 
-For each request, the SDK records the HTTP method, Express route pattern, response status, elapsed milliseconds, timestamp, and client IP when available. `maskIp: true` masks the address before sending. It does not read or send request bodies, headers, or query strings.
+The middleware calls `next()` synchronously and sends batches in the background. Network failures, request timeouts, and server errors are retried with backoff within a 90-second retry window. Client errors are not retried; HTTP 429 responses, including quota responses, are dropped quietly. The queue can also drop old logs when it reaches its limit.
 
-The free backend may sleep while idle. During wake-up, early requests can be delayed or lost.
+## Shutdown
+
+The returned middleware exposes `flush()` and `shutdown()` for best-effort delivery. `shutdown()` stops the timer and makes a bounded flush attempt. The SDK also registers bounded flush attempts for `beforeExit` and `SIGTERM` when enabled.
+
+The hosted [free Render web service can spin down while idle](https://render.com/docs/free). A request starts it again, so delivery can take longer; logs are dropped if the SDK's retry window expires or its queue limit is reached.

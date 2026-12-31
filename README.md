@@ -1,7 +1,123 @@
 # ApiTrace
 
-ApiTrace is an API monitoring dashboard and Express SDK. The dashboard is live at [apitrace.vercel.app](https://apitrace.vercel.app); its backend runs separately on Render. The SDK is the `apitrace-sdk` workspace in this repository and is published independently.
+Track Express API traffic, latency, and alerts in one dashboard. [Open the live dashboard](https://apitrace.vercel.app) · [Install `apitrace-sdk` from npm](https://www.npmjs.com/package/apitrace-sdk)
 
+[![CI](https://github.com/shashwatsinha1/apitrace/actions/workflows/ci.yml/badge.svg)](https://github.com/shashwatsinha1/apitrace/actions/workflows/ci.yml)
+
+## Features
+
+- Request counts, errors, and per-endpoint p50, p95, and p99 latency.
+- “Why is it slow?” compares endpoint p95 latency and error rates across adjacent time windows.
+- Whole-project and per-endpoint alert rules for error rate and p95 latency.
+- Optional per-project Slack incoming webhooks for firing and resolved alerts.
+- Request explorer, endpoint filters, and project-scoped API keys.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  App[Your Express app] --> SDK[ApiTrace SDK]
+  SDK --> Ingest[Ingest API]
+  Ingest --> DB[(PostgreSQL)]
+  DB --> Dashboard[ApiTrace dashboard]
+  DB --> Evaluator[Alert evaluator]
+  Evaluator --> Slack[Project Slack webhook]
+```
+
+The dashboard is hosted at Vercel and the backend API at Render. The SDK sends request logs to the hosted backend by default.
+
+## SDK quick start
+
+Install the package and add the middleware after creating your Express app. Create a project and API key in the dashboard, then keep the key in your app's environment.
+
+```bash
+npm install apitrace-sdk
+```
+
+```js
+import express from 'express'
+import { apiTracker } from 'apitrace-sdk'
+
+const app = express()
+
+app.use(apiTracker({
+  apiKey: process.env.APITRACE_API_KEY,
+  trackerUrl: 'https://apitrace-api-f9lq.onrender.com',
+  batchSize: 50,
+  flushIntervalMs: 5000,
+}))
+
+app.get('/users/:id', (req, res) => res.json({ id: req.params.id }))
+app.listen(3000)
+```
+
+See [sdk/README.md](sdk/README.md) for all options, data collected, and delivery behavior.
+
+## Alerts and Slack
+
+Alert rules check error rate or p95 latency once per minute. A rule can cover the whole project or one method and route already present in that project's logs. The whole project is the default. History and Slack messages identify an endpoint-scoped rule by method and route.
+
+Each project has its own optional Slack webhook. Only the project owner can set, test, or remove it. Slack receives one message when a rule starts firing and one when it resolves. Webhook URLs must be HTTPS Slack incoming webhook URLs on `hooks.slack.com`; the full URL is not returned by the API. The server encrypts saved URLs with AES-256-GCM using `WEBHOOK_ENCRYPTION_KEY`, a base64-encoded 32-byte key. If the key is absent or invalid, Slack settings and delivery are disabled while the server still starts. There is no key rotation tooling: if the key changes, project owners must enter their webhooks again.
+
+## Security and limits
+
+Dashboard routes require authentication and are scoped to the signed-in user's projects. Browser sessions use an HttpOnly, Secure, SameSite=Lax cookie and state-changing cookie requests require a CSRF token. Signup and login check the request Origin. Ingest uses a project API key as a bearer token; plaintext keys are returned when created or rotated. The SDK records the method, Express route pattern, status, duration, timestamp, and client IP when available. It does not collect request bodies, headers, or query strings. Set `maskIp: true` in the SDK to mask the address before sending it.
+
+Limits are defined in `lib/limits.js`:
+
+| Resource | Limit |
+| --- | --- |
+| Signup attempts | 5 per normalized email per 15 minutes |
+| Login attempts | 10 per email per 15 minutes; successful login clears that email's failed-login bucket |
+| Authenticated dashboard requests | 300 per user per 5 minutes, held in the server's in-memory rate-limit store |
+| Ingest requests | 600 per project API key per minute |
+| Logs in one ingest request | 500 |
+| Ingested logs | 5,000 per project per UTC day |
+| Projects | 5 per user |
+| Active API keys | 5 per project |
+| Enabled alert rules | 10 per project |
+| Slack webhook test posts | 3 per user and project per 5 minutes |
+
+The account and ingest request buckets use PostgreSQL. Signup has no IP limit. Existing projects, keys, and enabled rules over their caps keep working; the caps block new creation. The daily log quota responds with HTTP 429 and `Retry-After` until the next UTC day. The authenticated dashboard request limiter uses the default in-memory store, so its counters reset on a server restart.
+
+`GET /health` is a database-free liveness check. `GET /health/ready` checks PostgreSQL and caches the result briefly. Structured server logs use an allowlist of operational fields.
+
+## Local setup
+
+Use Node.js 18 or later and PostgreSQL. Copy `.env.example` to `.env` and configure these variables:
+
+- `DATABASE_URL` — PostgreSQL connection string.
+- `AUTH_TOKEN_SECRET` — authentication and rate-limit hashing secret; at least 32 bytes.
+- `FRONTEND_ORIGINS` — allowed frontend origins; required in production.
+- `WEBHOOK_ENCRYPTION_KEY` — optional base64 32-byte key for project Slack webhooks.
+- `PORT` and `HOST` — optional backend bind settings.
+- `PROJECT_API_KEY` — used by the sample `index.js` app.
+- `APITRACE_API_KEY` — example name for the project key in your monitored app.
+
+Install dependencies and apply the SQL files in `migrations/` in filename order:
+
+```bash
+npm ci
+npm run db:migrate
+npm run start:server
+```
+
+In another terminal, install frontend dependencies and start Vite:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+The local frontend proxies `/v1` to the backend on port 4000. For backend tests, point `.env` at a local test database that has the migrations applied; `npm test` includes a database-backed integration test. The CI workflow provisions PostgreSQL, applies migrations, and runs backend and frontend checks.
+
+## Known limitations
+
+- The free [Render web service can spin down while idle](https://render.com/docs/free). A request starts it again, so the first response can be delayed; SDK log batches can be dropped if their retry window expires before delivery.
+- The alert evaluator runs in the backend process, so alert checks pause while that service sleeps.
+- The authenticated dashboard request limiter uses an in-memory store and resets when the server restarts.
+- Password reset is not implemented yet.
 
 ## Screenshots
 
@@ -13,44 +129,3 @@ ApiTrace is an API monitoring dashboard and Express SDK. The dashboard is live a
 
 ### Requests
 ![Requests](docs/requests.png)
-## Run locally
-
-Use Node.js 20 or later and PostgreSQL. Copy `.env.example` to `.env`, set `DATABASE_URL` and a random `AUTH_TOKEN_SECRET` of at least 32 bytes, then run:
-
-```bash
-npm ci
-npm run db:migrate
-npm run start:server
-```
-
-The backend listens on port 4000 locally. In another terminal, run `npm run dev` from `frontend/`; Vite proxies `/v1` to the local backend. The Vercel deployment uses the same-origin rewrite in `frontend/vercel.json`. Set `FRONTEND_ORIGINS` on Render to the Vercel origin or origins.
-
-## Slack alerts
-
-Each project can optionally send alert notifications to its own Slack incoming webhook. Configure, test, or remove a project's webhook from that project's details. Only its owner can manage the setting. Messages are sent when an alert starts firing and when it resolves, and include the project name.
-
-Alert rules can watch the whole project or one method and route from that project's logged endpoints. Whole-project rules remain the default. Endpoint-scoped history and Slack messages include the method and route.
-
-Set `WEBHOOK_ENCRYPTION_KEY` on the server to a base64 encoded, randomly generated 32-byte key before configuring Slack webhooks. For example, generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. If the key is missing or invalid, the server still starts, but Slack settings and delivery are disabled. Webhooks are encrypted with AES-256-GCM and bound to their project ID. There is no key rotation tooling; if the key changes, users must re-enter their project webhooks. The server accepts only HTTPS Slack incoming webhook URLs on `hooks.slack.com`.
-
-## Authentication and limits
-
-Dashboard login uses an HttpOnly, Secure, SameSite=Lax cookie. The frontend keeps a CSRF token in memory and sends it on state-changing requests. Login and signup also check the request Origin. The ingest endpoint is separate and uses only a project API key.
-
-Limits are defined in `lib/limits.js`. Signup allows 5 attempts per normalized email per 15 minutes, login allows 10 per email per 15 minutes, and ingest allows 600 requests per project API key per minute. Projects are capped at 5 per user, active API keys at 5 per project, enabled alert rules at 10 per project, and ingested request logs at 5,000 per project per UTC day. Existing resources over a cap remain usable; the cap blocks additional creation. A daily ingest quota response is HTTP 429 with `Retry-After` set to the next UTC day. A successful login clears that account's failed-login bucket. Signup does not use an IP limit because this deployment does not currently establish a verified trusted proxy chain to the Render origin.
-
-`GET /health` is a database-independent liveness check. `GET /health/ready` checks PostgreSQL and caches the result briefly to avoid probing the database on every monitor request. Operational logs are structured JSON and use an allowlist of safe fields.
-
-## SDK
-
-Install the SDK with `npm install apitrace-sdk`. See [sdk/README.md](sdk/README.md) for the SDK options and Express setup. The SDK package has no runtime dependencies; the server dependencies remain in the root workspace for the backend.
-
-## Verification
-
-```bash
-npm test
-npm run verify:migrations
-npm run verify:ingest
-```
-
-The database-backed tests and verification scripts use the local or configured PostgreSQL database and clean up their temporary users and request logs.
