@@ -7,7 +7,7 @@ import { createMonitorApp } from "../server.js";
 const tokenSecret = "database-free-why-slow-tests-token-secret-32-bytes";
 const projectId = "321";
 
-function createDb(comparisonRows = [], bucketRows = []) {
+function createDb(comparisonRows = [], bucketRows = [], deployRows = []) {
   const calls = [];
   return {
     calls,
@@ -18,6 +18,7 @@ function createDb(comparisonRows = [], bucketRows = []) {
       }
       if (sql.includes("AS current_requests")) return { rows: comparisonRows };
       if (sql.includes("AS bucket_p95_ms")) return { rows: bucketRows };
+      if (sql.includes("FROM deploy_markers")) return { rows: deployRows };
       throw new Error("Unexpected query");
     },
   };
@@ -56,7 +57,7 @@ function slowFixture() {
     { method: "GET", route: "/slow", bucket_start: "2026-04-03T12:00:00.000Z", bucket_p95_ms: 250 },
     { method: "GET", route: "/slow", bucket_start: "2026-04-03T12:05:00.000Z", bucket_p95_ms: 305 },
     { method: "POST", route: "/steady", bucket_start: "2026-04-03T12:00:00.000Z", bucket_p95_ms: 350 },
-  ]);
+  ], [{ version: "v2.4.0", deployed_at: "2026-04-03T12:04:00.000Z" }]);
 }
 
 test("why-slow requires login and verifies project ownership", async (t) => {
@@ -93,10 +94,12 @@ test("why-slow reports qualifying p95 rises, error-rate changes, and first thres
       error_rate_now: 25,
       errors_also_rose: true,
       rise_started_at: "2026-04-03T12:05:00.000Z",
+      rise_after_deploy_version: "v2.4.0",
     }],
   });
   assert.deepEqual(db.calls[1].values, [projectId, "1 hour"]);
   assert.deepEqual(db.calls[2].values, [projectId, "1 hour", "5 minutes"]);
+  assert.deepEqual(db.calls[3].values, [projectId, "1 hour"]);
 });
 
 test("why-slow distinguishes insufficient data and rejects invalid ranges and project IDs", async (t) => {
@@ -150,14 +153,47 @@ test("why-slow maps every dashboard range to an equal-length comparison and buck
     const db = createDb([{
       method: "GET", route: "/range", current_requests: 10, previous_requests: 10,
       current_errors: 0, previous_errors: 0, current_p95_ms: 300, previous_p95_ms: 200,
-    }], [{ method: "GET", route: "/range", bucket_start: "2026-04-03T12:00:00.000Z", bucket_p95_ms: 300 }]);
+    }], [{ method: "GET", route: "/range", bucket_start: "2026-04-03T12:00:00.000Z", bucket_p95_ms: 300 }], [
+      { version: "matching-deploy", deployed_at: "2026-04-03T11:45:00.000Z" },
+    ]);
     const origin = await startApp(t, db);
     const response = await fetch(`${origin}/v1/projects/${projectId}/why-slow?range=${encodeURIComponent(range)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).range, range);
+    const body = await response.json();
+    assert.equal(body.range, range);
     assert.deepEqual(db.calls[1].values, [projectId, interval]);
     assert.deepEqual(db.calls[2].values, [projectId, interval, bucket]);
+    if (range === "Last hour" || range === "24 hours") {
+      assert.deepEqual(db.calls[3].values, [projectId, interval]);
+      assert.equal(body.slower_endpoints[0].rise_after_deploy_version, "matching-deploy");
+    } else {
+      assert.equal(db.calls.length, 3);
+      assert.equal(body.slower_endpoints[0].rise_after_deploy_version, null);
+    }
+  }
+});
+
+test("why-slow associates the nearest deploy only when the first bucket follows it by at most 30 minutes", async (t) => {
+  const token = createAccessToken("1", tokenSecret);
+  for (const [range, bucketStart, deployAt, expected] of [
+    ["Last hour", "2026-04-03T12:30:00.000Z", "2026-04-03T12:00:00.000Z", "at-boundary"],
+    ["24 hours", "2026-04-03T12:30:00.001Z", "2026-04-03T12:00:00.000Z", null],
+    ["Last hour", "2026-04-03T12:00:00.000Z", "2026-04-03T12:01:00.000Z", "older"],
+  ]) {
+    const db = createDb([{
+      method: "GET", route: "/range", current_requests: 10, previous_requests: 10,
+      current_errors: 0, previous_errors: 0, current_p95_ms: 300, previous_p95_ms: 200,
+    }], [{ method: "GET", route: "/range", bucket_start: bucketStart, bucket_p95_ms: 300 }], [
+      { version: "older", deployed_at: "2026-04-03T11:55:00.000Z" },
+      { version: "at-boundary", deployed_at: deployAt },
+    ]);
+    const origin = await startApp(t, db);
+    const response = await fetch(`${origin}/v1/projects/${projectId}/why-slow?range=${encodeURIComponent(range)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).slower_endpoints[0].rise_after_deploy_version, expected);
   }
 });
