@@ -467,3 +467,18 @@ test("default tracker URL is production and trackerUrl keeps overriding it", asy
     "http://127.0.0.1:4000/v1/ingest",
   ]);
 });
+
+test("trims a very long trailing slash run from caller-provided trackerUrl", async () => {
+  let requestedUrl;
+  const trackerUrl = `https://example.invalid${"/".repeat(200_000)}`;
+  await withFetch(async (url) => { requestedUrl = url; return okResponse(); }, async () => {
+    const middleware = apiTracker({ apiKey: "long-url-test-key", trackerUrl, batchSize: 1 });
+    try {
+      assert.equal(record(middleware), true);
+      await waitFor(() => requestedUrl !== undefined);
+      assert.equal(requestedUrl, "https://example.invalid/v1/ingest");
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});

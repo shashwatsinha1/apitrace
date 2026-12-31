@@ -153,7 +153,11 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     throw new TypeError("apiTracker requires a non-empty apiKey.");
   }
 
-  const trackerUrl = (options.trackerUrl ?? DEFAULT_TRACKER_URL).replace(/\/+$/, "");
+  // trackerUrl is caller-provided and can be arbitrarily long; scan its trailing slash run once, then slice once.
+  const configuredTrackerUrl = options.trackerUrl ?? DEFAULT_TRACKER_URL;
+  let trackerUrlEnd = configuredTrackerUrl.length;
+  while (trackerUrlEnd > 0 && configuredTrackerUrl.charCodeAt(trackerUrlEnd - 1) === 47) trackerUrlEnd -= 1;
+  const trackerUrl = configuredTrackerUrl.slice(0, trackerUrlEnd);
   const batchSize = options.batchSize ?? 50;
   const flushIntervalMs = options.flushIntervalMs ?? 5000;
   const ignorePaths = options.ignorePaths ?? [];
