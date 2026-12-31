@@ -193,7 +193,7 @@ function RequestVolume({ hourly, range, deploys, deploysError }: {
     </div>
     {hourly.length === 0 ? <EmptyState title="No request volume yet" description="The chart will fill in as this project receives requests." /> : <div className="h-[270px] w-full sm:h-[310px]">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={chartData} margin={{ top: 10, right: 14, bottom: 15, left: 0 }}>
+        <ComposedChart data={chartData} margin={{ top: 10, right: 96, bottom: 15, left: 0 }}>
           <defs><linearGradient id="request-volume-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--brand)" stopOpacity={0.28} /><stop offset="95%" stopColor="var(--brand)" stopOpacity={0.015} /></linearGradient></defs>
           <CartesianGrid stroke="var(--grid-line)" strokeDasharray="3 5" vertical={false} />
           <XAxis type="number" scale="time" dataKey="timestamp" domain={[chartStart, chartEnd]} tickFormatter={(timestamp: number) => formatBucketLabel(new Date(timestamp).toISOString(), range)} tick={{ fill: 'var(--text-muted)', fontSize: 10 }} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={25} label={{ value: 'Time', position: 'insideBottom', offset: -8, fill: 'var(--text-muted)', fontSize: 10 }} />
