@@ -4,12 +4,33 @@ Track Express API traffic, latency, and alerts in one dashboard. [Open the live 
 
 [![CI](https://github.com/shashwatsinha1/apitrace/actions/workflows/ci.yml/badge.svg)](https://github.com/shashwatsinha1/apitrace/actions/workflows/ci.yml)
 
+## Screenshots
+
+### Why is it slow?
+![Why is it slow](docs/why-slow.png)
+
+### Overview
+![Overview](docs/overview.png)
+
+### Requests
+![Requests](docs/requests.png)
+
+## Used on a real app
+
+- I added `apitrace-sdk` to [BrainBlitz](https://github.com/shashwatsinha1/BrainBlitz-AI-Quiz-App), my Express + Gemini API quiz app, deployed at [brainblitz-xmw9.onrender.com](https://brainblitz-xmw9.onrender.com). The traffic was my own testing.
+- The dashboard showed a 39% error rate (15 of 38 requests in the last hour).
+- Live Logs showed `/api/leaderboard` returning 503.
+- Cause: Firebase environment variables were not set on Render.
+- After adding them, leaderboard reads returned 200 and writes 201, and no new errors appeared in that window (still 15 errors after 56 requests).
+- `POST /api/generate-quiz` was the slowest endpoint.
+
 ## Features
 
 - Request counts, errors, and per-endpoint p50, p95, and p99 latency.
 - “Why is it slow?” compares endpoint p95 latency and error rates across adjacent time windows.
 - Whole-project and per-endpoint alert rules for error rate and p95 latency.
 - Optional per-project Slack incoming webhooks for firing and resolved alerts.
+- Deploy markers on the dashboard chart, recorded with a project API key.
 - Request explorer, endpoint filters, and project-scoped API keys.
 
 ## Architecture
@@ -59,7 +80,7 @@ After a successful deployment, send a marker with the project API key. Keep the 
 
 ```bash
 curl --fail-with-body --silent --show-error \
-  https://api.example.com/v1/deploys \
+  https://apitrace-api-f9lq.onrender.com/v1/deploys \
   -H "Authorization: Bearer $APITRACE_DEPLOY_KEY" \
   -H "Content-Type: application/json" \
   --data '{"version":"DEPLOY_VERSION","note":"production"}'
@@ -129,15 +150,5 @@ The local frontend proxies `/v1` to the backend on port 4000. For backend tests,
 - The free [Render web service can spin down while idle](https://render.com/docs/free). A request starts it again, so the first response can be delayed; SDK log batches can be dropped if their retry window expires before delivery.
 - The alert evaluator runs in the backend process, so alert checks pause while that service sleeps.
 - The authenticated dashboard request limiter uses an in-memory store and resets when the server restarts.
+- ApiTrace only sees what the SDK sends, so it cannot detect that an app is completely down. There is no uptime check yet.
 - Password reset is not implemented yet.
-
-## Screenshots
-
-### Why is it slow?
-![Why is it slow](docs/why-slow.png)
-
-### Overview
-![Overview](docs/overview.png)
-
-### Requests
-![Requests](docs/requests.png)
