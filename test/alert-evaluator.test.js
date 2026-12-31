@@ -36,15 +36,17 @@ function createFakeDb(rules = [baseRule]) {
           }
           if (sql.includes("INSERT INTO alert_events")) {
             const ruleId = values[1];
+            let inserted;
             if (!events.has(ruleId) || events.get(ruleId).resolved_at) {
-              events.set(ruleId, { id: String(nextEventId++), observed_value: values[6], request_count: values[7], resolved_at: null });
+              inserted = { id: String(nextEventId++), project_id: values[0], metric: values[2], threshold: values[3], window_minutes: values[4], observed_value: values[6], request_count: values[7], resolved_at: null };
+              events.set(ruleId, inserted);
             }
-            return { rows: [] };
+            return { rows: inserted ? [inserted] : [] };
           }
           if (sql.includes("UPDATE alert_events SET resolved_at = now()")) {
             const event = events.get([...events.entries()].find(([, item]) => item.id === values[2])?.[0]);
             if (event) { event.resolved_at = true; event.resolved_reason = "recovered"; event.observed_value = values[0]; event.request_count = values[1]; }
-            return { rows: [] };
+            return { rows: event ? [{ ...event }] : [] };
           }
           if (sql.includes("UPDATE alert_events SET observed_value")) {
             const event = events.get([...events.entries()].find(([, item]) => item.id === values[2])?.[0]);
@@ -78,6 +80,43 @@ test("alert evaluator fires once, leaves open alerts untouched below minimum, an
   fake.stats.set(baseRule.id, { request_count: 6, error_rate: 10, p95_latency: 20 });
   await evaluator.runOnce();
   assert.equal(fake.events.get(baseRule.id).resolved_reason, "recovered");
+});
+
+test("Slack sends once on firing and once on recovery, and is disabled without a webhook", async () => {
+  const fake = createFakeDb();
+  const calls = [];
+  const evaluator = createAlertEvaluator(fake.db, {
+    slackWebhookUrl: "https://hooks.slack.invalid/secret",
+    fetchImpl: async (url, options) => { calls.push({ url, body: JSON.parse(options.body) }); return { ok: true }; },
+    onRuleError: () => assert.fail("rule should evaluate"),
+  });
+  fake.stats.set(baseRule.id, { request_count: 6, error_rate: 12, p95_latency: 100 });
+  await evaluator.runOnce();
+  await evaluator.runOnce();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].body.text, /FIRING/);
+  fake.stats.set(baseRule.id, { request_count: 6, error_rate: 2, p95_latency: 20 });
+  await evaluator.runOnce();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].body.text, /RESOLVED/);
+
+  const disabled = createFakeDb();
+  disabled.stats.set(baseRule.id, { request_count: 6, error_rate: 20, p95_latency: 1 });
+  await createAlertEvaluator(disabled.db, { fetchImpl: () => assert.fail("fetch must not run when unset") }).runOnce();
+});
+
+test("Slack failures and slow requests do not hold up alert evaluation", async () => {
+  const fake = createFakeDb();
+  fake.stats.set(baseRule.id, { request_count: 6, error_rate: 20, p95_latency: 100 });
+  const evaluator = createAlertEvaluator(fake.db, {
+    slackWebhookUrl: "https://hooks.slack.invalid/secret",
+    fetchImpl: () => new Promise(() => {}),
+    onRuleError: () => assert.fail("Slack must not fail the evaluator"),
+  });
+  assert.equal(await evaluator.runOnce(), true);
+  assert.equal(fake.events.size, 1);
 });
 
 test("alert evaluator does not overlap checks and isolates a failing rule", async () => {
