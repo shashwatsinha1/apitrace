@@ -41,8 +41,12 @@ jobs:
         run: touch .env
       - name: Apply database migrations
         run: npm run db:migrate
+      - name: Verify deploy markers against PostgreSQL
+        run: node --env-file=.env --test test/deploy-markers.postgres.integration.js
       - name: Verify migrations are repeatable
         run: npm run db:migrate
+      - name: Verify deploy markers after repeated migrations
+        run: node --env-file=.env --test test/deploy-markers.postgres.integration.js
       - run: npm test
       - run: npm run build
       - run: npm ci
