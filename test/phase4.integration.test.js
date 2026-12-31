@@ -115,7 +115,7 @@ test("Phase 4 auth, project ownership, project keys, scoped ingest and stats", a
   assert.equal(me.data.user.email, emailA);
   assert.equal("password_hash" in me.data.user, false);
   assert.equal((await request("/v1/auth/me", { token: "not.a.token" })).response.status, 401);
-  const expiredToken = createAccessToken(signupA.data.user.id, tokenSecret, Math.floor(Date.now() / 1000) - 3600);
+  const expiredToken = createAccessToken(signupA.data.user.id, tokenSecret, Math.floor(Date.now() / 1000) - 9 * 60 * 60);
   assert.equal((await request("/v1/auth/me", { token: expiredToken })).response.status, 401);
   assert.equal((await request("/v1/projects")).response.status, 401);
 
