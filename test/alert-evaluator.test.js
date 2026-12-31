@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAlertEvaluator } from "../lib/alerts.js";
+import { createWebhookCipher } from "../lib/webhook-crypto.js";
 
 const baseRule = {
   id: "11", project_id: "22", metric: "error_rate", threshold: 10,
@@ -11,9 +12,11 @@ function createFakeDb(rules = [baseRule]) {
   const events = new Map();
   const stats = new Map();
   const failedRules = new Set();
+  const projects = new Map([["22", { name: "<Payments & API>", slack_webhook_encrypted: null }]]);
   let nextEventId = 1;
   const db = {
     async query(sql) {
+      if (sql.includes("SELECT name, slack_webhook_encrypted FROM projects")) return { rows: projects.has("22") ? [projects.get("22")] : [] };
       if (sql.includes("SELECT id, project_id FROM alert_rules")) return { rows: rules.filter((rule) => rule.enabled) };
       throw new Error("Unexpected pool query");
     },
@@ -59,7 +62,7 @@ function createFakeDb(rules = [baseRule]) {
       };
     },
   };
-  return { db, events, stats, failedRules };
+  return { db, events, stats, failedRules, projects };
 }
 
 test("alert evaluator fires once, leaves open alerts untouched below minimum, and resolves on recovery", async () => {
@@ -85,8 +88,10 @@ test("alert evaluator fires once, leaves open alerts untouched below minimum, an
 test("Slack sends once on firing and once on recovery, and is disabled without a webhook", async () => {
   const fake = createFakeDb();
   const calls = [];
+  const webhookCipher = createWebhookCipher(Buffer.alloc(32, 7));
+  fake.projects.get("22").slack_webhook_encrypted = webhookCipher.encrypt("22", "https://hooks.slack.com/services/T/B/secret");
   const evaluator = createAlertEvaluator(fake.db, {
-    slackWebhookUrl: "https://hooks.slack.invalid/secret",
+    webhookCipher,
     fetchImpl: async (url, options) => { calls.push({ url, body: JSON.parse(options.body) }); return { ok: true }; },
     onRuleError: () => assert.fail("rule should evaluate"),
   });
@@ -96,6 +101,7 @@ test("Slack sends once on firing and once on recovery, and is disabled without a
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls.length, 1);
   assert.match(calls[0].body.text, /FIRING/);
+  assert.match(calls[0].body.text, /&lt;Payments &amp; API&gt;/);
   fake.stats.set(baseRule.id, { request_count: 6, error_rate: 2, p95_latency: 20 });
   await evaluator.runOnce();
   await new Promise((resolve) => setImmediate(resolve));
@@ -111,7 +117,7 @@ test("Slack failures and slow requests do not hold up alert evaluation", async (
   const fake = createFakeDb();
   fake.stats.set(baseRule.id, { request_count: 6, error_rate: 20, p95_latency: 100 });
   const evaluator = createAlertEvaluator(fake.db, {
-    slackWebhookUrl: "https://hooks.slack.invalid/secret",
+    webhookCipher: createWebhookCipher(Buffer.alloc(32, 8)),
     fetchImpl: () => new Promise(() => {}),
     onRuleError: () => assert.fail("Slack must not fail the evaluator"),
   });
