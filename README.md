@@ -25,6 +25,10 @@ npm run start:server
 
 The backend listens on port 4000 locally. In another terminal, run `npm run dev` from `frontend/`; Vite proxies `/v1` to the local backend. The Vercel deployment uses the same-origin rewrite in `frontend/vercel.json`. Set `FRONTEND_ORIGINS` on Render to the Vercel origin or origins.
 
+## Slack alerts
+
+Set the server environment variable `SLACK_WEBHOOK_URL` to a Slack incoming webhook URL to receive a message when an alert starts firing and when it resolves. Leave it empty to disable Slack notifications. This is one server-wide channel, so it receives alerts from every user's projects. Keep the webhook URL private.
+
 ## Authentication and limits
 
 Dashboard login uses an HttpOnly, Secure, SameSite=Lax cookie. The frontend keeps a CSRF token in memory and sends it on state-changing requests. Login and signup also check the request Origin. The ingest endpoint is separate and uses only a project API key.
