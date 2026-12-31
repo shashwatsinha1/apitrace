@@ -11,6 +11,8 @@ import { ApiError } from '@/lib/api-client'
 import { endpointsApi, type EndpointMetrics } from '@/features/endpoints/endpoints-api'
 import { requestsApi, type RequestLog } from '@/features/requests/requests-api'
 import { overviewApi, type ProjectOverview } from './overview-api'
+import { deploysApi } from './deploys-api'
+import { deployMarkerTooltip, deployMarkerVersionLabel, type DeployMarker } from './deploy-markers'
 import { whySlowApi, type WhySlowResponse } from './why-slow-api'
 import {
   Area,
@@ -21,6 +23,7 @@ import {
   Pie,
   PieChart,
   ResponsiveContainer,
+  ReferenceLine,
   Tooltip,
   XAxis,
   YAxis,
@@ -94,6 +97,8 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
   const [endpoints, setEndpoints] = useState<EndpointMetrics[]>([])
   const [endpointLoading, setEndpointLoading] = useState(true)
   const [endpointError, setEndpointError] = useState<string | null>(null)
+  const [deploys, setDeploys] = useState<DeployMarker[]>([])
+  const [deploysError, setDeploysError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
 
   useEffect(() => {
@@ -114,13 +119,31 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
     return () => { active = false }
   }, [status, projectId, range, retryCount])
 
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(async () => {
+      if (status !== 'authenticated') return
+      setDeploysError(null)
+      try {
+        const response = await deploysApi.list(projectId, range)
+        if (active) setDeploys(response.deploys)
+      } catch (cause) {
+        if (active) {
+          setDeploys([])
+          setDeploysError(getErrorMessage(cause, 'deploy markers'))
+        }
+      }
+    })
+    return () => { active = false }
+  }, [status, projectId, range])
+
   return <Card className="overflow-hidden">
     <div role="tablist" aria-label="API analytics views" className="flex border-b border-border bg-card px-2 sm:px-4">
       <button id="overview-tab" type="button" role="tab" aria-selected={tab === 'overview'} aria-controls="overview-panel" onClick={() => setTab('overview')} className={`relative px-4 py-3 text-xs font-semibold transition-colors ${tab === 'overview' ? 'text-foreground' : 'text-slate-500 hover:text-slate-300'}`}>Overview{tab === 'overview' && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}</button>
       <button id="logs-tab" type="button" role="tab" aria-selected={tab === 'logs'} aria-controls="logs-panel" onClick={() => setTab('logs')} className={`relative px-4 py-3 text-xs font-semibold transition-colors ${tab === 'logs' ? 'text-foreground' : 'text-slate-500 hover:text-slate-300'}`}>Live Logs{tab === 'logs' && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}</button>
     </div>
     {tab === 'overview' ? <div id="overview-panel" role="tabpanel" aria-labelledby="overview-tab" className="p-4 sm:p-5">
-      <RequestVolume hourly={overview.hourly_requests} range={range} />
+      <RequestVolume hourly={overview.hourly_requests} range={range} deploys={deploys} deploysError={deploysError} />
       <div className="mt-5 grid gap-5 border-t border-border pt-5 lg:grid-cols-2">
         {endpointLoading && endpoints.length === 0 ? <LoadingState label="Loading endpoint metrics…" /> : endpointError && endpoints.length === 0 ? <div><ErrorState title="Endpoint metrics unavailable" description={endpointError} /><div className="-mt-5 pb-3 text-center"><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div></div> : <EndpointDistribution endpoints={endpoints} />}
         {endpointLoading && endpoints.length === 0 ? <LoadingState label="Loading endpoint metrics…" /> : endpointError && endpoints.length === 0 ? null : <RequestsByEndpoint endpoints={endpoints} />}
@@ -133,7 +156,12 @@ function AnalyticsPanel({ projectId, range, overview }: { projectId: string; ran
   </Card>
 }
 
-function RequestVolume({ hourly, range }: { hourly: ProjectOverview['hourly_requests']; range: TimeRange }) {
+function RequestVolume({ hourly, range, deploys, deploysError }: {
+  hourly: ProjectOverview['hourly_requests']
+  range: TimeRange
+  deploys: DeployMarker[]
+  deploysError: string | null
+}) {
   const bucketLabels: Record<TimeRange, string> = {
     'Last hour': '5-minute buckets · last hour',
     '24 hours': 'Hourly buckets · last 24 hours',
@@ -141,15 +169,26 @@ function RequestVolume({ hourly, range }: { hourly: ProjectOverview['hourly_requ
     '30 days': 'Daily buckets · last 30 days',
   }
   const chartData = useMemo(() => hourly.map((item) => ({
-    hour: formatBucketLabel(item.hour, range),
+    timestamp: new Date(item.hour).getTime(),
     requests: item.total,
     errors: item.errors,
-  })), [hourly, range])
+  })), [hourly])
   const peak = Math.max(0, ...hourly.map((item) => item.total))
+  const bucketDurationMs: Record<TimeRange, number> = {
+    'Last hour': 5 * 60 * 1000,
+    '24 hours': 60 * 60 * 1000,
+    '7 days': 6 * 60 * 60 * 1000,
+    '30 days': 24 * 60 * 60 * 1000,
+  }
+  const chartStart = chartData[0]?.timestamp ?? 0
+  const chartEnd = Math.max(
+    (chartData.at(-1)?.timestamp ?? chartStart) + bucketDurationMs[range],
+    ...deploys.map((marker) => new Date(marker.deployed_at).getTime()),
+  )
 
   return <section aria-label="Request volume">
     <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-      <div><h2 className="text-sm font-semibold tracking-tight">Request Volume</h2><p className="mt-1 text-[11px] text-slate-500">Requests and errors · {bucketLabels[range]}</p></div>
+      <div><h2 className="text-sm font-semibold tracking-tight">Request Volume</h2><p className="mt-1 text-[11px] text-slate-500">Requests and errors · {bucketLabels[range]}</p>{deploysError && <p className="mt-1 text-[10px] text-danger">{deploysError}</p>}</div>
       <div className="flex items-center gap-4 text-[10px] text-slate-400"><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-brand" />Requests</span><span className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full bg-danger" />Errors</span></div>
     </div>
     {hourly.length === 0 ? <EmptyState title="No request volume yet" description="The chart will fill in as this project receives requests." /> : <div className="h-[270px] w-full sm:h-[310px]">
@@ -157,11 +196,16 @@ function RequestVolume({ hourly, range }: { hourly: ProjectOverview['hourly_requ
         <ComposedChart data={chartData} margin={{ top: 10, right: 14, bottom: 15, left: 0 }}>
           <defs><linearGradient id="request-volume-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--brand)" stopOpacity={0.28} /><stop offset="95%" stopColor="var(--brand)" stopOpacity={0.015} /></linearGradient></defs>
           <CartesianGrid stroke="var(--grid-line)" strokeDasharray="3 5" vertical={false} />
-          <XAxis dataKey="hour" tick={{ fill: 'var(--text-muted)', fontSize: 10 }} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={25} label={{ value: 'Time', position: 'insideBottom', offset: -8, fill: 'var(--text-muted)', fontSize: 10 }} />
+          <XAxis type="number" scale="time" dataKey="timestamp" domain={[chartStart, chartEnd]} tickFormatter={(timestamp: number) => formatBucketLabel(new Date(timestamp).toISOString(), range)} tick={{ fill: 'var(--text-muted)', fontSize: 10 }} tickLine={false} axisLine={{ stroke: 'var(--border)' }} minTickGap={25} label={{ value: 'Time', position: 'insideBottom', offset: -8, fill: 'var(--text-muted)', fontSize: 10 }} />
           <YAxis allowDecimals={false} domain={[0, Math.max(1, peak)]} tick={{ fill: 'var(--text-muted)', fontSize: 10 }} tickLine={false} axisLine={false} width={38} label={{ value: 'Requests', angle: -90, position: 'insideLeft', fill: 'var(--text-muted)', fontSize: 10 }} />
           <Tooltip content={<VolumeTooltip />} cursor={{ stroke: 'var(--border)', strokeDasharray: '3 4' }} />
           <Area type="monotone" dataKey="requests" name="Requests" stroke="var(--brand)" strokeWidth={2.5} fill="url(#request-volume-fill)" dot={{ r: 2.7, fill: 'var(--brand)', strokeWidth: 0 }} activeDot={{ r: 5, stroke: 'var(--card)', strokeWidth: 2 }} />
           <Line type="monotone" dataKey="errors" name="Errors" stroke="var(--danger)" strokeWidth={2.2} dot={{ r: 2.5, fill: 'var(--danger)', strokeWidth: 0 }} activeDot={{ r: 5, stroke: 'var(--card)', strokeWidth: 2 }} />
+          {deploys.map((marker) => <ReferenceLine key={marker.id} x={new Date(marker.deployed_at).getTime()} stroke="var(--chart-amber)" strokeDasharray="4 4" label={(props) => {
+            const viewBox = props.viewBox as { x?: number; y?: number } | undefined
+            if (viewBox?.x === undefined) return null
+            return <g><title>{deployMarkerTooltip(marker)}</title><text x={viewBox.x + 4} y={(viewBox.y ?? 10) + 12} fill="var(--chart-amber)" fontSize={9}>{deployMarkerVersionLabel(marker.version)}</text></g>
+          }} />)}
         </ComposedChart>
       </ResponsiveContainer>
     </div>}
@@ -176,10 +220,11 @@ function formatBucketLabel(value: string, range: TimeRange) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-function VolumeTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name: string; value: number; color: string }>; label?: string }) {
+function VolumeTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name: string; value: number; color: string }>; label?: string | number }) {
   if (!active || !payload?.length) return null
+  const labelText = typeof label === 'number' ? new Date(label).toLocaleString() : label
   return <div className="min-w-32 rounded-md border border-border bg-card px-3 py-2 shadow-xl">
-    <p className="mb-1.5 text-[10px] font-medium text-slate-400">{label}</p>
+    <p className="mb-1.5 text-[10px] font-medium text-slate-400">{labelText}</p>
     {payload.map((item) => <p key={item.name} className="flex items-center justify-between gap-4 text-[10px]"><span className="flex items-center gap-1.5 text-slate-300"><i className="size-1.5 rounded-full" style={{ backgroundColor: item.color }} />{item.name}</span><strong className="tabular-nums text-foreground">{item.value}</strong></p>)}
   </div>
 }
@@ -308,7 +353,7 @@ function WhySlowPanel({ projectId, range }: { projectId: string; range: TimeRang
       <div className="flex flex-wrap items-center gap-2"><MethodBadge method={endpoint.method} /><span className="min-w-0 truncate font-mono text-[11px] text-slate-200">{endpoint.route}</span></div>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
         <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">P95 latency</p><p className="mt-1 text-xs font-semibold tabular-nums text-foreground">{endpoint.p95_before_ms.toFixed(1)} ms <span className="text-slate-500">→</span> {endpoint.p95_now_ms.toFixed(1)} ms</p><p className="mt-0.5 text-[10px] text-warning">+{endpoint.p95_change_percent.toFixed(1)}%</p></div>
-        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Rise seen from (approx.)</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.rise_started_at ? new Date(endpoint.rise_started_at).toLocaleString() : 'No time bucket crossed the threshold'}</p></div>
+        <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Rise seen from (approx.)</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.rise_started_at ? new Date(endpoint.rise_started_at).toLocaleString() : 'No time bucket crossed the threshold'}</p>{endpoint.rise_after_deploy_version && <p className="mt-1 text-[10px] text-chart-amber">Rise started after deploy {endpoint.rise_after_deploy_version}</p>}</div>
         <div><p className="text-[9px] font-medium uppercase tracking-wide text-slate-500">Error rate</p><p className="mt-1 text-[11px] text-slate-300">{endpoint.errors_also_rose ? 'Also rose' : 'Did not rise'}</p><p className="mt-0.5 text-[10px] tabular-nums text-slate-500">{endpoint.error_rate_before.toFixed(2)}% → {endpoint.error_rate_now.toFixed(2)}%</p></div>
       </div>
       <p className="mt-3 border-t border-border/70 pt-2 text-[9px] text-slate-500">{endpoint.request_count_before.toLocaleString()} requests before · {endpoint.request_count_now.toLocaleString()} requests now</p>

@@ -70,6 +70,117 @@ export function createIngestAuthentication(db, rateLimitSecret = process.env.AUT
   };
 }
 
+export function createDeployAuthentication(db, rateLimitSecret = process.env.AUTH_TOKEN_SECRET) {
+  return async (req, res, next) => {
+    const key = bearerValue(req);
+    const prefix = readApiKeyPrefix(key);
+    if (!prefix) return res.status(401).json({ error: "unauthorized" });
+
+    try {
+      const { rows } = await db.query(
+        "SELECT id, project_id, key_prefix, key_hash FROM api_keys WHERE key_prefix = $1 AND revoked_at IS NULL",
+        [prefix],
+      );
+      const candidate = rows[0];
+      if (!verifyProjectApiKey(candidate, key)) return res.status(401).json({ error: "unauthorized" });
+
+      const touch = await db.query(
+        "UPDATE api_keys SET last_used_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING project_id",
+        [candidate.id],
+      );
+      if (touch.rows.length === 0) return res.status(401).json({ error: "unauthorized" });
+      const rate = await consumeRateLimit(db, {
+        scope: "deploy_marker_key",
+        keyHash: hashRateLimitKey(rateLimitSecret, "deploy_marker_key", String(candidate.id)),
+        limit: LIMITS.deployMarkerRequestsPerApiKey,
+        windowSeconds: LIMITS.deployMarkerRequestWindowSeconds,
+      });
+      if (!rate.allowed) {
+        res.set("Retry-After", String(rate.retryAfterSeconds));
+        return res.status(429).json({ error: "rate_limited" });
+      }
+      req.deployProjectId = touch.rows[0].project_id;
+      return next();
+    } catch {
+      return res.status(500).json({ error: "internal_error" });
+    }
+  };
+}
+
+function validDeployMarker(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  if (typeof body.version !== "string") return null;
+  const version = body.version.trim();
+  const versionLength = Array.from(version).length;
+  if (versionLength < 1 || versionLength > LIMITS.maxDeployVersionLength) return null;
+
+  let note = null;
+  if (body.note !== undefined && body.note !== null) {
+    if (typeof body.note !== "string") return null;
+    note = body.note.trim();
+    if (Array.from(note).length > LIMITS.maxDeployNoteLength) return null;
+  }
+
+  let deployedAt;
+  if (body.deployed_at !== undefined) {
+    if (typeof body.deployed_at !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(body.deployed_at)) return null;
+    const localTimestamp = `${body.deployed_at.slice(0, 19)}Z`;
+    if (new Date(localTimestamp).toISOString().slice(0, 19) !== body.deployed_at.slice(0, 19)) return null;
+    const timestamp = Date.parse(body.deployed_at);
+    if (!Number.isFinite(timestamp) || timestamp > Date.now()) return null;
+    deployedAt = new Date(timestamp);
+  }
+
+  return { version, note: note || null, deployedAt };
+}
+
+function utcDayBounds(now = new Date()) {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
+}
+
+export function createDeployMarkerHandler(db) {
+  return async (req, res) => {
+    const marker = validDeployMarker(req.body);
+    if (!marker) return res.status(400).json({ error: "invalid_deploy_marker" });
+
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query("SELECT id FROM projects WHERE id = $1 FOR UPDATE", [req.deployProjectId]);
+      if (!locked.rows[0]) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "project_not_found" });
+      }
+      const { start, end } = utcDayBounds();
+      const count = await client.query(
+        "SELECT COUNT(*)::int AS count FROM deploy_markers WHERE project_id = $1 AND created_at >= $2 AND created_at < $3",
+        [req.deployProjectId, start, end],
+      );
+      if (Number(count.rows[0]?.count ?? 0) >= LIMITS.deployMarkersPerProjectPerUtcDay) {
+        await client.query("ROLLBACK");
+        const retryAfterSeconds = Math.max(1, Math.ceil((end.getTime() - Date.now()) / 1000));
+        res.set("Retry-After", String(retryAfterSeconds));
+        return res.status(429).json({ error: "deploy_marker_daily_limit_reached" });
+      }
+      const { rows } = await client.query(
+        `INSERT INTO deploy_markers (project_id, version, note, deployed_at)
+         VALUES ($1, $2, $3, COALESCE($4, now()))
+         RETURNING id, project_id, version, note, deployed_at, created_at`,
+        [req.deployProjectId, marker.version, marker.note, marker.deployedAt ?? null],
+      );
+      await client.query("COMMIT");
+      return res.status(201).json({ deploy: rows[0] });
+    } catch {
+      await client.query("ROLLBACK").catch(() => {});
+      return res.status(500).json({ error: "internal_error" });
+    } finally {
+      client.release();
+    }
+  };
+}
+
 export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOKEN_SECRET,
   authenticatedUserLimiter = createAuthenticatedUserRateLimiter(),
   webhookCipher = createWebhookCipher(parseWebhookEncryptionKey(process.env.WEBHOOK_ENCRYPTION_KEY)),
@@ -116,6 +227,8 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   app.use("/v1/projects", requireAuth, authenticatedUserLimiter,
     createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db),
     createAlertRouter(db, { webhookCipher, tokenSecret, fetchImpl: slackFetchImpl }));
+
+  app.post("/v1/deploys", createDeployAuthentication(db, tokenSecret), createDeployMarkerHandler(db));
 
   app.post("/v1/ingest", createIngestAuthentication(db, tokenSecret), async (req, res) => {
     const logs = req.body;

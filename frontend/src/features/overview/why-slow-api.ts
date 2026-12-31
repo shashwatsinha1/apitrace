@@ -13,6 +13,7 @@ export interface SlowerEndpoint {
   error_rate_now: number
   errors_also_rose: boolean
   rise_started_at: string | null
+  rise_after_deploy_version: string | null
 }
 
 export interface WhySlowResponse {

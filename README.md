@@ -53,6 +53,18 @@ app.listen(3000)
 
 See [sdk/README.md](sdk/README.md) for all options, data collected, and delivery behavior.
 
+## Record a deploy
+
+After a successful deployment, send a marker with the project API key. Keep the key only in your CI provider's secret store; do not commit it or put it in the command itself.
+
+```bash
+curl --fail-with-body --silent --show-error \
+  https://api.example.com/v1/deploys \
+  -H "Authorization: Bearer $APITRACE_DEPLOY_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"version":"DEPLOY_VERSION","note":"production"}'
+```
+
 ## Alerts and Slack
 
 Alert rules check error rate or p95 latency once per minute. A rule can cover the whole project or one method and route already present in that project's logs. The whole project is the default. History and Slack messages identify an endpoint-scoped rule by method and route.
