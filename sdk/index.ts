@@ -46,8 +46,9 @@ const MAX_QUEUE_SIZE = 1000;
 const MAX_BATCH_SIZE = 500;
 const MAX_BATCH_BYTES = 240 * 1024;
 const REQUEST_TIMEOUT_MS = 3000;
-const MAX_ATTEMPTS = 3;
+const RETRY_WINDOW_MS = 90_000;
 const BASE_BACKOFF_MS = 100;
+const MAX_BACKOFF_MS = 10_000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const DEFAULT_TRACKER_URL = "https://apitrace-api-f9lq.onrender.com";
 const activeTrackers = new Set<TrackerState>();
@@ -173,6 +174,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
   let flushPromise: Promise<void> | undefined;
   let closing = false;
   let closed = false;
+  let shutdownDeadlineMs: number | undefined;
   let lastOverflowWarning = 0;
 
   function takeBatch(): RequestLog[] {
@@ -196,7 +198,13 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
 
   async function sendBatch(batch: RequestLog[]): Promise<void> {
     const payload = JSON.stringify(batch);
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const retryDeadline = Date.now() + RETRY_WINDOW_MS;
+    let attempt = 0;
+    let lastReason = "unknown error";
+    while (Date.now() < retryDeadline) {
+      const deadline = Math.min(retryDeadline, shutdownDeadlineMs ?? Number.POSITIVE_INFINITY);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       try {
         const response = await fetch(`${trackerUrl}/v1/ingest`, {
           method: "POST",
@@ -205,19 +213,26 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
             Authorization: `Bearer ${options.apiKey}`,
           },
           body: payload,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(REQUEST_TIMEOUT_MS, remaining))),
         });
-        if (!response.ok) throw new Error(`ingest returned HTTP ${response.status}`);
+        if (!response.ok) {
+          lastReason = `ingest returned HTTP ${response.status}`;
+          if (response.status < 500) {
+            report("error", `dropping ${batch.length} request log(s): ${lastReason}`);
+            return;
+          }
+          throw new Error(lastReason);
+        }
         return;
       } catch (error) {
-        if (attempt + 1 < MAX_ATTEMPTS) {
-          await sleep(BASE_BACKOFF_MS * 2 ** attempt);
-        } else {
-          const reason = error instanceof Error ? error.message : String(error);
-          report("error", `dropping ${batch.length} request log(s) after ${MAX_ATTEMPTS} failed attempts: ${reason}`);
-        }
+        lastReason = error instanceof Error ? error.message : String(error);
+        const timeLeft = Math.min(retryDeadline, shutdownDeadlineMs ?? Number.POSITIVE_INFINITY) - Date.now();
+        if (timeLeft <= 0) break;
+        await sleep(Math.min(BASE_BACKOFF_MS * 2 ** Math.min(attempt, 10), MAX_BACKOFF_MS, timeLeft));
+        attempt += 1;
       }
     }
+    report("error", `dropping ${batch.length} request log(s) after retry window: ${lastReason}`);
   }
 
   function flushOne(): Promise<void> {
@@ -262,6 +277,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     async shutdown() {
       if (closed) return;
       closing = true;
+      shutdownDeadlineMs = Date.now() + SHUTDOWN_TIMEOUT_MS;
       clearInterval(timer);
       await flushAllWithinDeadline();
       closed = true;

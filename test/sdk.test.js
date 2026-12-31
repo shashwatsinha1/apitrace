@@ -172,7 +172,8 @@ test("retries failed requests with bounded exponential backoff", async () => {
   let attempts = 0;
   await withFetch(async () => {
     attempts += 1;
-    return attempts < 3 ? { ok: false, status: 503 } : okResponse();
+    if (attempts === 1) throw new Error("connection refused");
+    return attempts === 2 ? { ok: false, status: 503 } : okResponse();
   }, async () => {
     const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
     try {
@@ -291,29 +292,26 @@ test("a backend request that exceeds the 3-second timeout is aborted and retried
   });
 });
 
-test("failed backend requests are retried and explicitly dropped after exhaustion", async () => {
-  let attempts = 0;
-  let errors = 0;
-  await withFetch(async () => { attempts += 1; throw new Error("backend unavailable"); }, async () => {
-    const originalError = console.error;
-    console.error = () => { errors += 1; };
-    const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
-    try {
-      record(middleware);
-      await waitFor(() => errors > 0);
-      assert.equal(attempts, 3);
-      assert.equal(errors, 1);
-    } finally {
-      console.error = originalError;
-      await middleware.shutdown();
-    }
-  });
+test("does not retry client errors", async () => {
+  for (const status of [400, 401]) {
+    let attempts = 0;
+    await withFetch(async () => { attempts += 1; return { ok: false, status }; }, async () => {
+      const middleware = localApiTracker({ apiKey: "test-key", batchSize: 1 });
+      try {
+        record(middleware);
+        await waitFor(() => attempts === 1);
+        assert.equal(attempts, 1);
+      } finally {
+        await middleware.shutdown();
+      }
+    });
+  }
 });
 
 test("API keys are not included in SDK failure logs", async () => {
   const apiKey = "never-log-this-api-key";
   const output = [];
-  await withFetch(async () => { throw new Error("connection refused"); }, async () => {
+  await withFetch(async () => ({ ok: false, status: 401 }), async () => {
     const originalError = console.error;
     console.error = (...values) => { output.push(values.join(" ")); };
     const middleware = localApiTracker({ apiKey, batchSize: 1 });

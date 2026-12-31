@@ -39,6 +39,8 @@ By default the SDK sends data to `https://apitrace-api-f9lq.onrender.com`. Set `
 
 The middleware also exposes `flush()` and `shutdown()` for best-effort delivery when managing application shutdown.
 
+Delivery retries network errors, request timeouts, and server errors with backoff for up to about 90 seconds. Client errors such as HTTP 400 and 401 are not retried. Retries run in the background and do not delay the host application's requests; shutdown keeps its bounded best-effort flush.
+
 ## Data collected
 
 For each request, the SDK records the HTTP method, Express route pattern, response status, elapsed milliseconds, timestamp, and client IP when available. `maskIp: true` masks the address before sending. It does not read or send request bodies, headers, or query strings.
