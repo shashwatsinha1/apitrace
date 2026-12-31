@@ -29,6 +29,8 @@ The backend listens on port 4000 locally. In another terminal, run `npm run dev`
 
 Each project can optionally send alert notifications to its own Slack incoming webhook. Configure, test, or remove a project's webhook from that project's details. Only its owner can manage the setting. Messages are sent when an alert starts firing and when it resolves, and include the project name.
 
+Alert rules can watch the whole project or one method and route from that project's logged endpoints. Whole-project rules remain the default. Endpoint-scoped history and Slack messages include the method and route.
+
 Set `WEBHOOK_ENCRYPTION_KEY` on the server to a base64 encoded, randomly generated 32-byte key before configuring Slack webhooks. For example, generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. If the key is missing or invalid, the server still starts, but Slack settings and delivery are disabled. Webhooks are encrypted with AES-256-GCM and bound to their project ID. There is no key rotation tooling; if the key changes, users must re-enter their project webhooks. The server accepts only HTTPS Slack incoming webhook URLs on `hooks.slack.com`.
 
 ## Authentication and limits

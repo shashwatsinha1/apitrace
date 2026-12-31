@@ -9,6 +9,8 @@ export interface AlertRule {
   threshold: number
   window_minutes: number
   minimum_request_count: number
+  endpoint_method: string | null
+  endpoint_route: string | null
   enabled: boolean
   created_at: string
   updated_at: string
@@ -21,6 +23,8 @@ export interface AlertEvent {
   threshold: number
   window_minutes: number
   minimum_request_count: number
+  endpoint_method: string | null
+  endpoint_route: string | null
   observed_value: number
   request_count: number
   triggered_at: string
@@ -30,10 +34,12 @@ export interface AlertEvent {
 
 interface AlertListResponse { rules: AlertRule[]; events: AlertEvent[] }
 interface AlertRuleResponse { rule: AlertRule }
+export interface AlertEndpoint { method: string; route: string }
 
 export const alertsApi = {
   list: (projectId: string) => apiRequest<AlertListResponse>(`/projects/${projectId}/alerts`),
-  create: (projectId: string, input: Pick<AlertRule, 'metric' | 'threshold' | 'window_minutes' | 'minimum_request_count'>) =>
+  endpoints: (projectId: string) => apiRequest<{ endpoints: AlertEndpoint[] }>(`/projects/${projectId}/alert-endpoints`),
+  create: (projectId: string, input: Pick<AlertRule, 'metric' | 'threshold' | 'window_minutes' | 'minimum_request_count'> & Partial<Pick<AlertRule, 'endpoint_method' | 'endpoint_route'>>) =>
     apiRequest<AlertRuleResponse>(`/projects/${projectId}/alerts`, { method: 'POST', body: input }),
   setEnabled: (projectId: string, ruleId: string, enabled: boolean) =>
     apiRequest<AlertRuleResponse>(`/projects/${projectId}/alerts/${ruleId}`, { method: 'PATCH', body: { enabled } }),
