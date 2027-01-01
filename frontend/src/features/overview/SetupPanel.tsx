@@ -1,0 +1,81 @@
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { ExternalLink } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { ApiError } from '@/lib/api-client'
+import { requestsApi } from '@/features/requests/requests-api'
+import { getSetupConnectionResult, type SetupConnectionResult } from './setup-check'
+
+function requestError(cause: unknown) {
+  return cause instanceof ApiError && cause.code === 'network_error'
+    ? 'Could not reach the request service. Check your connection and try again.'
+    : 'Could not check the project connection. Try again.'
+}
+
+const integrationSnippet = `import express from 'express'
+import { apiTracker } from 'apitrace-sdk'
+
+const app = express()
+
+// Register the tracker before your API routes.
+app.use(apiTracker({
+  apiKey: process.env.APITRACE_API_KEY,
+  trackerUrl: 'https://apitrace-api-f9lq.onrender.com',
+}))
+
+app.get('/users/:id', (req, res) => res.json({ id: req.params.id }))
+app.listen(3000)`
+
+export function SetupPanel({ projectId }: { projectId: string }) {
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<SetupConnectionResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const checkConnection = async () => {
+    setChecking(true)
+    setResult(null)
+    setError(null)
+    try {
+      const response = await requestsApi.list(projectId, { page: 1, method: '', status: '', route: '' })
+      setResult(getSetupConnectionResult(response.requests[0]))
+    } catch (cause) {
+      setError(requestError(cause))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return <Card className="mb-5 overflow-hidden border-blue-200/15 bg-card">
+    <div className="border-b border-border px-4 py-4 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-sm font-semibold text-foreground">Set up ApiTrace</h2><p className="mt-1 text-[11px] text-slate-500">Follow these steps to start receiving request data for this project.</p></div>
+        <Link to="/api-keys" className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-300 hover:text-blue-200">Manage API keys <ExternalLink className="size-3" /></Link>
+      </div>
+      <ol className="mt-4 grid gap-2 text-[11px] text-slate-300 sm:grid-cols-2 lg:grid-cols-4">
+        <li className="rounded-md border border-border bg-background/40 p-2.5"><span className="mr-2 text-blue-300">1.</span>Create an API key for this project.</li>
+        <li className="rounded-md border border-border bg-background/40 p-2.5"><span className="mr-2 text-blue-300">2.</span>Set <code className="font-mono text-slate-100">APITRACE_API_KEY</code> in your hosting environment variables.</li>
+        <li className="rounded-md border border-border bg-background/40 p-2.5"><span className="mr-2 text-blue-300">3.</span>Redeploy so the new environment variable is available.</li>
+        <li className="rounded-md border border-border bg-background/40 p-2.5"><span className="mr-2 text-blue-300">4.</span>Send one request to your API.</li>
+      </ol>
+    </div>
+
+    <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.55fr)]">
+      <div className="min-w-0">
+        <h3 className="mb-2 text-[11px] font-semibold text-slate-200">Express integration</h3>
+        <pre className="mb-2 overflow-x-auto rounded-md border border-border bg-background p-3 text-[10px] leading-relaxed text-blue-200"><code>npm install apitrace-sdk</code></pre>
+        <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 text-[10px] leading-relaxed text-slate-300"><code>{integrationSnippet}</code></pre>
+      </div>
+      <div className="flex flex-col items-start gap-3">
+        <div><h3 className="text-[11px] font-semibold text-slate-200">Check connection</h3><p className="mt-1 text-[10px] leading-relaxed text-slate-500">Checks the latest request received by ApiTrace. A successful check only confirms data arrived at the time shown.</p></div>
+        <Button size="sm" onClick={() => void checkConnection()} disabled={checking}>{checking ? 'Checking…' : 'Check connection'}</Button>
+        {checking && <p className="text-[11px] text-slate-400" role="status">Checking for received requests…</p>}
+        {error && <p className="text-[11px] text-red-300" role="alert">{error}</p>}
+        {result?.kind === 'empty' && <p className="text-[11px] text-amber-200" role="status">No data received yet. Send one request after setup, then check again.</p>}
+        {result?.kind === 'invalid' && <p className="text-[11px] text-red-300" role="alert">The latest request has an invalid timestamp. Try again.</p>}
+        {result && (result.kind === 'recent' || result.kind === 'stale') && <p className={`text-[11px] leading-relaxed ${result.kind === 'stale' ? 'text-amber-200' : 'text-emerald-300'}`} role="status">Latest request received {result.elapsed} ({new Date(result.receivedAt).toLocaleString()}).{result.kind === 'stale' ? ' This is older than 24 hours and does not confirm the current setup.' : ' Data has reached ApiTrace recently.'}</p>}
+        <p className="mt-auto text-[10px] leading-relaxed text-slate-500">Serverless note: the SDK sends buffered batches in the background and does not use Vercel <code className="font-mono">waitUntil</code>. A short-lived function may end before a batch is delivered.</p>
+      </div>
+    </div>
+  </Card>
+}

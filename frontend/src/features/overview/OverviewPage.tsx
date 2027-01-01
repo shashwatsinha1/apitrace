@@ -11,6 +11,7 @@ import { ApiError } from '@/lib/api-client'
 import { endpointsApi, type EndpointMetrics } from '@/features/endpoints/endpoints-api'
 import { requestsApi, type RequestLog } from '@/features/requests/requests-api'
 import { getLastDataReceivedView, getLastDataRefreshFailureState, getLastDataRefreshStartState, type LastDataReceivedState } from './last-data-received'
+import { SetupPanel } from './SetupPanel'
 import { overviewApi, type ProjectOverview } from './overview-api'
 import { deploysApi } from './deploys-api'
 import { deployMarkerTooltip, deployMarkerVersionLabel, type DeployMarker } from './deploy-markers'
@@ -42,7 +43,7 @@ export function OverviewPage() {
   const { projectId, projects, projectsLoading, timeRange } = useWorkspaceUI()
   const projectName = projects.find((project) => project.id === projectId)?.name
   return <div className="mx-auto w-full max-w-[1080px]">
-    {projectId ? <><LastDataReceived key={projectId} projectId={projectId} /><ProjectOverviewPage key={projectId} projectId={projectId} projectName={projectName ?? 'Selected project'} range={timeRange} /></> : projectsLoading ? <LoadingState label="Loading projects…" /> : <Card><EmptyState title="No project selected" description="Create a project to see its request activity on the overview." /></Card>}
+    {projectId ? <><SetupPanel key={`setup:${projectId}`} projectId={projectId} /><LastDataReceived key={projectId} projectId={projectId} /><ProjectOverviewPage key={projectId} projectId={projectId} projectName={projectName ?? 'Selected project'} range={timeRange} /></> : projectsLoading ? <LoadingState label="Loading projects…" /> : <Card><EmptyState title="No project selected" description="Create a project to see its request activity on the overview." /></Card>}
   </div>
 }
 
