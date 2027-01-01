@@ -86,10 +86,22 @@ export function SetupPanel({ projectId }: { projectId: string }) {
     setCollapsed((current) => !current)
   }
 
+  const subtitle = error && collapsed
+    ? 'Could not check the connection. Open setup to retry.'
+    : collapsed && checking
+      ? 'Checking whether this project has received data.'
+      : collapsed && result?.kind === 'empty'
+        ? 'No data received yet. Open setup to view the steps.'
+        : collapsed && (result?.kind === 'recent' || result?.kind === 'stale')
+          ? `Latest request ${result.elapsed}. Open setup to view integration details.`
+          : collapsed
+            ? 'Setup steps and connection check are hidden.'
+            : 'Follow these steps to start receiving request data for this project.'
+
   return <Card className="mb-5 overflow-hidden border-blue-200/15 bg-card">
     <div className="border-b border-border px-4 py-4 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h2 className="text-sm font-semibold text-foreground">Set up ApiTrace</h2><p className="mt-1 text-[11px] text-slate-500">{error && collapsed ? 'Could not check the connection. Open setup to retry.' : 'Follow these steps to start receiving request data for this project.'}</p></div>
+        <div><h2 className="text-sm font-semibold text-foreground">Set up ApiTrace</h2><p className="mt-1 text-[11px] text-slate-500">{subtitle}</p></div>
         <div className="flex items-center gap-3">
           <Link to="/api-keys" className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-300 hover:text-blue-200">Manage API keys <ExternalLink className="size-3" /></Link>
           <Button size="sm" variant="secondary" aria-expanded={!collapsed} aria-controls="setup-panel-content" onClick={toggleCollapsed}>{collapsed ? 'Open setup' : 'Close setup'}</Button>
@@ -102,7 +114,6 @@ export function SetupPanel({ projectId }: { projectId: string }) {
         <li className="rounded-md border border-border bg-background/40 p-2.5"><span className="mr-2 text-blue-300">3.</span>Redeploy so the new environment variable is available.</li>
         <li className="rounded-md border border-border bg-background/40 p-2.5"><span className="mr-2 text-blue-300">4.</span>Send one request to your API.</li>
       </ol>
-    </div>
 
     <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.55fr)]">
       <div className="min-w-0">
@@ -120,6 +131,7 @@ export function SetupPanel({ projectId }: { projectId: string }) {
         {result?.kind === 'invalid' && <p className="text-[11px] text-red-300" role="alert">The latest request has an invalid timestamp. Try again.</p>}
         {result && (result.kind === 'recent' || result.kind === 'stale') && <p className={`text-[11px] leading-relaxed ${result.kind === 'stale' ? 'text-amber-200' : 'text-emerald-300'}`} role="status">Latest request received {result.elapsed} ({new Date(result.receivedAt).toLocaleString()}).{result.kind === 'stale' ? ' This is older than 24 hours and does not confirm the current setup.' : ' Data has reached ApiTrace recently.'}</p>}
         <p className="mt-auto text-[10px] leading-relaxed text-slate-500">For serverless delivery, pass Vercel <code className="font-mono">waitUntil</code> as shown. Long-running Node servers can omit it and keep the default batching behavior.</p>
+      </div>
       </div>
       </div>
     </div>
