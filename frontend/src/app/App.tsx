@@ -1,3 +1,4 @@
+import { useAuth } from './auth-context'
 import { Navigate, Route, Routes } from 'react-router'
 import { DashboardLayout } from '@/components/layout/DashboardLayout'
 import { ApiKeysPage } from '@/features/api-keys/ApiKeysPage'
@@ -13,6 +14,10 @@ import { UptimePage } from '@/features/uptime/UptimePage'
 import { AuthProvider, GuestOnly, RequireAuth } from './auth'
 import { WorkspaceUIProvider } from './providers'
 
+function Home() {
+  return useAuth().status === 'authenticated' ? <Navigate to="/overview" replace /> : <LandingPage />
+}
+
 export function App() {
   return (
     <AuthProvider>
@@ -20,7 +25,7 @@ export function App() {
         <Routes>
           <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
           <Route path="/signup" element={<GuestOnly><SignupPage /></GuestOnly>} />
-          <Route path="/" element={<GuestOnly><LandingPage /></GuestOnly>} />
+          <Route path="/" element={<Home />} />
           <Route element={<RequireAuth><DashboardLayout /></RequireAuth>}>
             <Route path="overview" element={<OverviewPage />} />
             <Route path="projects" element={<ProjectsPage />} />
