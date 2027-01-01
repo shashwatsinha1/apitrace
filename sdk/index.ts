@@ -6,6 +6,8 @@ export interface ApiTrackerOptions {
   ignorePaths?: string[];
   maskIp?: boolean;
   enabled?: boolean;
+  /** Optional serverless host hook, such as waitUntil from @vercel/functions. */
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export interface RequestLog {
@@ -28,7 +30,7 @@ export interface ApiTrackerRequest {
 
 export interface ApiTrackerResponse {
   statusCode: number;
-  once(event: "finish", listener: () => void): unknown;
+  once(event: "finish" | "close", listener: () => void): unknown;
 }
 
 export interface ApiTrackerStats {
@@ -55,6 +57,7 @@ const MAX_BATCH_SIZE = 500;
 const MAX_BATCH_BYTES = 240 * 1024;
 const REQUEST_TIMEOUT_MS = 3000;
 const RETRY_WINDOW_MS = 90_000;
+const SERVERLESS_DELIVERY_TIMEOUT_MS = 5000;
 const BASE_BACKOFF_MS = 100;
 const MAX_BACKOFF_MS = 10_000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -219,9 +222,8 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     return batch;
   }
 
-  async function sendBatch(batch: RequestLog[]): Promise<void> {
+  async function sendBatch(batch: RequestLog[], retryDeadline = Date.now() + RETRY_WINDOW_MS): Promise<void> {
     const payload = JSON.stringify(batch);
-    const retryDeadline = Date.now() + RETRY_WINDOW_MS;
     let attempt = 0;
     let lastReason = "unknown error";
     while (Date.now() < retryDeadline) {
@@ -274,22 +276,29 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     report("error", `dropping ${batch.length} request log(s) after retry window: ${lastReason}`);
   }
 
-  function flushOne(): Promise<void> {
+  function flushOne(retryDeadline?: number): Promise<void> {
     if (closed || queue.length === 0) return Promise.resolve();
     if (flushPromise) return flushPromise;
 
     const batch = takeBatch();
     if (batch.length === 0) return Promise.resolve();
-    const current = sendBatch(batch)
+    const current = sendBatch(batch, retryDeadline ?? Date.now() + RETRY_WINDOW_MS)
       .catch((error: unknown) => {
         report("error", "unexpected send failure.");
       })
       .finally(() => {
         if (flushPromise === current) flushPromise = undefined;
-        if (!closing && !closed && queue.length > 0) queueMicrotask(() => void flushOne());
+        if (!closing && !closed && queue.length > 0) queueMicrotask(() => void flushOne(retryDeadline));
       });
     flushPromise = current;
     return current;
+  }
+
+  async function flushPending(retryDeadline: number): Promise<void> {
+    while (!closed && (flushPromise || queue.length > 0)) {
+      const current = flushPromise ?? flushOne(retryDeadline);
+      await current;
+    }
   }
 
   async function flushAllWithinDeadline(): Promise<void> {
@@ -316,7 +325,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
       if (closed) return;
       closing = true;
       shutdownDeadlineMs = Date.now() + SHUTDOWN_TIMEOUT_MS;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       wake?.();
       await flushAllWithinDeadline();
       closed = true;
@@ -324,7 +333,10 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
     },
   };
 
-  const timer = setInterval(() => void flushOne(), flushIntervalMs);
+  const timer = setInterval(() => {
+    const retryDeadline = options.waitUntil ? Date.now() + SERVERLESS_DELIVERY_TIMEOUT_MS : undefined;
+    void flushOne(retryDeadline);
+  }, flushIntervalMs);
   timer.unref();
 
   if (enabled) {
@@ -359,11 +371,34 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
                 }
               }
               queue.push(log);
-              if (queue.length >= batchSize) void flushOne();
+              if (queue.length >= batchSize) {
+                const retryDeadline = options.waitUntil ? Date.now() + SERVERLESS_DELIVERY_TIMEOUT_MS : undefined;
+                void flushOne(retryDeadline);
+              }
             } catch (error) {
               report("error", "failed to record a request.");
             }
           });
+
+          if (options.waitUntil) {
+            let resolveResponse: () => void = () => {};
+            let responseDoneResolved = false;
+            const responseDone = new Promise<void>((resolve) => { resolveResponse = resolve; });
+            const markResponseDone = () => {
+              if (responseDoneResolved) return;
+              responseDoneResolved = true;
+              resolveResponse();
+            };
+            res.once("finish", markResponseDone);
+            res.once("close", markResponseDone);
+            const delivery = responseDone.then(() => flushPending(Date.now() + SERVERLESS_DELIVERY_TIMEOUT_MS))
+              .catch(() => report("error", "serverless background delivery failed."));
+            try {
+              options.waitUntil(delivery);
+            } catch {
+              report("error", "serverless waitUntil hook failed.");
+            }
+          }
         }
       } catch (error) {
         report("error", "middleware instrumentation failed.");

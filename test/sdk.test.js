@@ -129,6 +129,171 @@ test("flushes immediately at the configured batch size and avoids overlapping re
   });
 });
 
+test("serverless waitUntil calls are registered before next and concurrent requests each deliver once", async () => {
+  let releaseFirst;
+  const payloads = [];
+  const waitUntilPromises = [];
+  await withFetch(async (_url, init) => {
+    payloads.push(JSON.parse(init.body));
+    if (payloads.length === 1) return new Promise((resolve) => { releaseFirst = () => resolve(okResponse()); });
+    return okResponse();
+  }, async () => {
+    const middleware = localApiTracker({
+      apiKey: "serverless-test-key",
+      batchSize: 50,
+      flushIntervalMs: 60_000,
+      waitUntil(promise) { waitUntilPromises.push(promise); },
+    });
+    const enterRequest = (route) => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      middleware({ path: route, method: "GET", route: { path: route } }, res, () => {
+        assert.equal(waitUntilPromises.length, route === "/first" ? 1 : 2);
+      });
+      return res;
+    };
+    try {
+      const first = enterRequest("/first");
+      first.emit("finish");
+      await waitFor(() => typeof releaseFirst === "function");
+      const second = enterRequest("/second");
+      second.emit("finish");
+      releaseFirst();
+      await Promise.all(waitUntilPromises);
+
+      const deliveredRoutes = payloads.flat().map((log) => log.route);
+      assert.deepEqual(deliveredRoutes.sort(), ["/first", "/second"]);
+      assert.equal(new Set(deliveredRoutes).size, 2);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("serverless waitUntil resolves on close when a request is aborted", async () => {
+  let registered;
+  let sends = 0;
+  await withFetch(async () => { sends += 1; return okResponse(); }, async () => {
+    const middleware = localApiTracker({ apiKey: "serverless-test-key", waitUntil(promise) { registered = promise; } });
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    try {
+      middleware({ path: "/aborted", method: "GET", route: { path: "/aborted" } }, res, () => {});
+      assert.ok(registered instanceof Promise);
+      res.emit("close");
+      await Promise.race([registered, new Promise((_, reject) => setTimeout(() => reject(new Error("waitUntil promise stayed pending")), 250))]);
+      assert.equal(sends, 0);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("serverless waitUntil joins a batch already started by the timer", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  let timerTick;
+  let releaseIngest;
+  let registered;
+  try {
+    await withFetch(() => new Promise((resolve) => { releaseIngest = () => resolve(okResponse()); }), async () => {
+      globalThis.setInterval = (callback) => { timerTick = callback; return { unref() {} }; };
+      globalThis.clearInterval = () => {};
+      const middleware = localApiTracker({ apiKey: "serverless-test-key", waitUntil(promise) { registered = promise; } });
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      try {
+        middleware({ path: "/timer-flight", method: "GET", route: { path: "/timer-flight" } }, res, () => {});
+        res.once("finish", () => timerTick());
+        res.emit("finish");
+        await waitFor(() => typeof releaseIngest === "function");
+        let settled = false;
+        registered.then(() => { settled = true; });
+        await Promise.resolve();
+        assert.equal(settled, false);
+        releaseIngest();
+        await registered;
+        assert.equal(settled, true);
+        assert.equal(middleware.stats().sent, 1);
+      } finally {
+        await middleware.shutdown();
+      }
+    });
+  } finally {
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  }
+});
+
+test("serverless delivery respects the ingest request timeout", async () => {
+  let registered;
+  let aborts = 0;
+  const keepAlive = setTimeout(() => {}, 6000);
+  try {
+    await withFetch((_url, { signal }) => new Promise((_resolve, reject) => {
+      const onAbort = () => { aborts += 1; reject(signal.reason); };
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    }), async () => {
+      const middleware = localApiTracker({ apiKey: "serverless-test-key", waitUntil(promise) { registered = promise; } });
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      try {
+        middleware({ path: "/timeout", method: "GET", route: { path: "/timeout" } }, res, () => {});
+        res.emit("finish");
+        const startedAt = Date.now();
+        await registered;
+        assert.ok(aborts >= 1);
+        assert.ok(Date.now() - startedAt < 6000, "serverless delivery should not wait through the normal 90-second retry window");
+        assert.equal(middleware.stats().dropped, 1);
+      } finally {
+        await middleware.shutdown();
+      }
+    });
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
+test("a throwing serverless waitUntil hook does not delay next or break delivery", async () => {
+  let sends = 0;
+  const errors = [];
+  await withFetch(async () => { sends += 1; return okResponse(); }, async () => {
+    const originalError = console.error;
+    console.error = (...values) => errors.push(values.join(" "));
+    const middleware = localApiTracker({ apiKey: "serverless-test-key", waitUntil() { throw new Error("host hook failed"); } });
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    let nextCalled = false;
+    try {
+      middleware({ path: "/throwing-hook", method: "GET", route: { path: "/throwing-hook" } }, res, () => { nextCalled = true; });
+      assert.equal(nextCalled, true);
+      res.emit("finish");
+      await waitFor(() => sends === 1);
+      assert.ok(errors.some((message) => message.includes("waitUntil hook failed")));
+    } finally {
+      console.error = originalError;
+      await middleware.shutdown();
+    }
+  });
+});
+
+test("normal Node mode keeps batching and does not force a waitUntil flush", async () => {
+  let requests = 0;
+  await withFetch(async () => { requests += 1; return okResponse(); }, async () => {
+    const middleware = localApiTracker({ apiKey: "node-test-key", batchSize: 2, flushIntervalMs: 60_000 });
+    try {
+      record(middleware);
+      assert.equal(middleware.stats().queued, 1);
+      assert.equal(requests, 0);
+      await middleware.flush();
+      assert.equal(requests, 1);
+    } finally {
+      await middleware.shutdown();
+    }
+  });
+});
+
 test("caps batchSize at 500 and keeps serialized ingest payloads below 256 KB", async () => {
   assert.throws(() => localApiTracker({ apiKey: "test-key", batchSize: 501 }), RangeError);
 

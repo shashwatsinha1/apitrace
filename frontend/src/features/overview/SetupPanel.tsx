@@ -14,6 +14,7 @@ function requestError(cause: unknown) {
 }
 
 const integrationSnippet = `import express from 'express'
+import { waitUntil } from '@vercel/functions'
 import { apiTracker } from 'apitrace-sdk'
 
 const app = express()
@@ -22,6 +23,7 @@ const app = express()
 app.use(apiTracker({
   apiKey: process.env.APITRACE_API_KEY,
   trackerUrl: 'https://apitrace-api-f9lq.onrender.com',
+  waitUntil,
 }))
 
 app.get('/users/:id', (req, res) => res.json({ id: req.params.id }))
@@ -63,8 +65,9 @@ export function SetupPanel({ projectId }: { projectId: string }) {
     <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.55fr)]">
       <div className="min-w-0">
         <h3 className="mb-2 text-[11px] font-semibold text-slate-200">Express integration</h3>
-        <pre className="mb-2 overflow-x-auto rounded-md border border-border bg-background p-3 text-[10px] leading-relaxed text-blue-200"><code>npm install apitrace-sdk</code></pre>
+        <pre className="mb-2 overflow-x-auto rounded-md border border-border bg-background p-3 text-[10px] leading-relaxed text-blue-200"><code>npm install apitrace-sdk{`\n`}npm install @vercel/functions # Vercel only</code></pre>
         <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 text-[10px] leading-relaxed text-slate-300"><code>{integrationSnippet}</code></pre>
+        <p className="mt-2 text-[10px] leading-relaxed text-slate-500">Vercel delivery uses the optional <code className="font-mono">waitUntil</code> hook and requires <code className="font-mono">apitrace-sdk</code> 1.2.0 or later. Long-running Node servers can omit the hook.</p>
       </div>
       <div className="flex flex-col items-start gap-3">
         <div><h3 className="text-[11px] font-semibold text-slate-200">Check connection</h3><p className="mt-1 text-[10px] leading-relaxed text-slate-500">Checks the latest request received by ApiTrace. A successful check only confirms data arrived at the time shown.</p></div>
@@ -74,7 +77,7 @@ export function SetupPanel({ projectId }: { projectId: string }) {
         {result?.kind === 'empty' && <p className="text-[11px] text-amber-200" role="status">No data received yet. Send one request after setup, then check again.</p>}
         {result?.kind === 'invalid' && <p className="text-[11px] text-red-300" role="alert">The latest request has an invalid timestamp. Try again.</p>}
         {result && (result.kind === 'recent' || result.kind === 'stale') && <p className={`text-[11px] leading-relaxed ${result.kind === 'stale' ? 'text-amber-200' : 'text-emerald-300'}`} role="status">Latest request received {result.elapsed} ({new Date(result.receivedAt).toLocaleString()}).{result.kind === 'stale' ? ' This is older than 24 hours and does not confirm the current setup.' : ' Data has reached ApiTrace recently.'}</p>}
-        <p className="mt-auto text-[10px] leading-relaxed text-slate-500">Serverless note: the SDK sends buffered batches in the background and does not use Vercel <code className="font-mono">waitUntil</code>. A short-lived function may end before a batch is delivered.</p>
+        <p className="mt-auto text-[10px] leading-relaxed text-slate-500">For serverless delivery, pass Vercel <code className="font-mono">waitUntil</code> as shown. Long-running Node servers can omit it and keep the default batching behavior.</p>
       </div>
     </div>
   </Card>
