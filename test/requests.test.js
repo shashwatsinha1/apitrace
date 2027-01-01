@@ -60,6 +60,22 @@ test("project requests filter by method, status, and route and return 50-row new
   assert.deepEqual(pageQuery.values, [projectId, "GET", 200, "%users%", 50, 50]);
 });
 
+test("project requests ignore dashboard ranges and return page one newest-first", async (t) => {
+  calls.length = 0;
+  const origin = await startApp(t);
+  const response = await fetch(`${origin}/v1/projects/${projectId}/requests?page=1&range=7%20days`, {
+    headers: { Authorization: `Bearer ${createAccessToken("1", tokenSecret)}` },
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.page, 1);
+  assert.equal(body.page_size, 50);
+  assert.equal(body.requests[0].created_at, "2026-01-01T12:00:00.000Z");
+  const pageQuery = calls.find((call) => call.sql.includes("ORDER BY created_at DESC, id DESC"));
+  assert.match(pageQuery.sql, /LIMIT \$2 OFFSET \$3/);
+  assert.deepEqual(pageQuery.values, [projectId, 50, 0]);
+});
+
 test("project requests reject invalid filters before querying", async (t) => {
   calls.length = 0;
   const origin = await startApp(t);

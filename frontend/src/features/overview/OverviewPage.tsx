@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertCircle, Clock3, Gauge } from 'lucide-react'
 import { useAuth } from '@/app/auth-context'
 import { useWorkspaceUI, type TimeRange } from '@/app/workspace-ui'
@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card'
 import { ApiError } from '@/lib/api-client'
 import { endpointsApi, type EndpointMetrics } from '@/features/endpoints/endpoints-api'
 import { requestsApi, type RequestLog } from '@/features/requests/requests-api'
+import { getLastDataReceivedView, getLastDataRefreshFailureState, getLastDataRefreshStartState, type LastDataReceivedState } from './last-data-received'
 import { overviewApi, type ProjectOverview } from './overview-api'
 import { deploysApi } from './deploys-api'
 import { deployMarkerTooltip, deployMarkerVersionLabel, type DeployMarker } from './deploy-markers'
@@ -41,7 +42,7 @@ export function OverviewPage() {
   const { projectId, projects, projectsLoading, timeRange } = useWorkspaceUI()
   const projectName = projects.find((project) => project.id === projectId)?.name
   return <div className="mx-auto w-full max-w-[1080px]">
-    {projectId ? <ProjectOverviewPage key={projectId} projectId={projectId} projectName={projectName ?? 'Selected project'} range={timeRange} /> : projectsLoading ? <LoadingState label="Loading projects…" /> : <Card><EmptyState title="No project selected" description="Create a project to see its request activity on the overview." /></Card>}
+    {projectId ? <><LastDataReceived key={projectId} projectId={projectId} /><ProjectOverviewPage key={projectId} projectId={projectId} projectName={projectName ?? 'Selected project'} range={timeRange} /></> : projectsLoading ? <LoadingState label="Loading projects…" /> : <Card><EmptyState title="No project selected" description="Create a project to see its request activity on the overview." /></Card>}
   </div>
 }
 
@@ -89,6 +90,53 @@ function ProjectOverviewPage({ projectId, projectName, range }: { projectId: str
     {error && <div className="mb-3 flex items-center justify-between rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert"><span>{error} Showing the last loaded data.</span><Button size="sm" variant="ghost" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div>}
     <AnalyticsPanel projectId={projectId} range={range} overview={data} />
   </>
+}
+
+function LastDataReceived({ projectId }: { projectId: string }) {
+  const { status } = useAuth()
+  const [state, setState] = useState<LastDataReceivedState>({ kind: 'loading' })
+  const [now, setNow] = useState(() => Date.now())
+  const [retryCount, setRetryCount] = useState(0)
+  const lastSuccessfulState = useRef<LastDataReceivedState | null>(null)
+  const view = getLastDataReceivedView(state, now)
+
+  useEffect(() => {
+    let active = true
+    const load = async (backgroundRefresh = false) => {
+      if (status !== 'authenticated') return
+      if (!backgroundRefresh) setState((currentState) => getLastDataRefreshStartState(currentState, backgroundRefresh))
+      try {
+        const response = await requestsApi.list(projectId, { page: 1, method: '', status: '', route: '' })
+        if (active) {
+          const latest = response.requests[0]
+          const nextState: LastDataReceivedState = latest ? { kind: 'received', at: latest.created_at } : { kind: 'empty' }
+          lastSuccessfulState.current = nextState
+          setState(nextState)
+        }
+      } catch (cause) {
+        if (active) setState(getLastDataRefreshFailureState(
+          lastSuccessfulState.current,
+          getErrorMessage(cause, 'latest request time'),
+          backgroundRefresh,
+        ))
+      }
+    }
+
+    void load()
+    const refreshTimer = window.setInterval(() => { void load(true) }, 60_000)
+    const clockTimer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => {
+      active = false
+      window.clearInterval(refreshTimer)
+      window.clearInterval(clockTimer)
+    }
+  }, [status, projectId, retryCount])
+
+  if (view.kind === 'loading') return <div className="mb-5 rounded-lg border border-border bg-card px-3 py-2.5 text-xs text-slate-500" aria-live="polite">Loading last data received…</div>
+  if (view.kind === 'error') return <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-xs text-slate-400" role="status"><span>{view.message}</span><Button size="sm" variant="secondary" onClick={() => setRetryCount((count) => count + 1)}>Retry</Button></div>
+  if (view.kind === 'empty') return <div className="mb-5 rounded-lg border border-border bg-card px-3 py-2.5 text-xs text-slate-400" role="status">{view.message}</div>
+  if (view.kind === 'stale') return <div className="mb-5 rounded-lg border border-amber-300/40 bg-amber-400/10 px-3 py-2.5 text-xs text-amber-200" role="status"><span className="font-semibold">Last data received {view.elapsed}.</span> There has been no request in the last 24 hours. This could mean nobody has used the app, or that ingestion is misconfigured; check <code className="rounded bg-black/10 px-1">APITRACE_API_KEY</code>.</div>
+  return <div className="mb-5 rounded-lg border border-border bg-card px-3 py-2.5 text-xs text-slate-400" role="status">Last data received <span className="font-medium text-slate-200">{view.elapsed}</span>.</div>
 }
 
 function AnalyticsPanel({ projectId, range, overview }: { projectId: string; range: TimeRange; overview: ProjectOverview }) {
