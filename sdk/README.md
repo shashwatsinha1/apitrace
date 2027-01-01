@@ -47,7 +47,17 @@ The SDK also limits a serialized payload to 240 KiB and keeps at most 1,000 queu
 
 For each finished Express request, the SDK records the HTTP method, Express route pattern, response status, elapsed milliseconds, timestamp, and client IP when available. `maskIp: true` masks the IP before it is sent. Request bodies, headers, and query strings are not collected.
 
-The middleware calls `next()` synchronously and sends batches in the background. Network failures, request timeouts, and server errors are retried with backoff within a 90-second retry window. Client errors are not retried; HTTP 429 responses, including quota responses, are dropped quietly. The queue can also drop old logs when it reaches its limit.
+The middleware calls `next()` synchronously and sends batches in the background. Network failures, request timeouts, and server errors are retried with jittered backoff within a 90-second retry window. HTTP 429 is retried after `Retry-After` when that fits in the window; otherwise (for example, a daily quota) the batch is dropped quietly. Other client errors are not retried. The queue can also drop old logs when it reaches its limit.
+
+## Delivery stats
+
+`stats()` returns `{ sent, dropped, queued }` for the current process. Logs in a batch that is being sent are in none of the three.
+
+```js
+const tracker = apiTracker({ apiKey: process.env.APITRACE_API_KEY })
+app.use(tracker)
+console.log(tracker.stats())
+```
 
 ## Shutdown
 

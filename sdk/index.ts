@@ -31,6 +31,12 @@ export interface ApiTrackerResponse {
   once(event: "finish", listener: () => void): unknown;
 }
 
+export interface ApiTrackerStats {
+  sent: number;
+  dropped: number;
+  queued: number;
+}
+
 export type ApiTrackerMiddleware = ((
   req: ApiTrackerRequest,
   res: ApiTrackerResponse,
@@ -40,6 +46,8 @@ export type ApiTrackerMiddleware = ((
   flush(): Promise<void>;
   /** Stop the timer and make a bounded best-effort attempt to send queued logs. */
   shutdown(): Promise<void>;
+  /** Delivery counts since this tracker was created. */
+  stats(): ApiTrackerStats;
 }
 
 const MAX_QUEUE_SIZE = 1000;
@@ -144,10 +152,6 @@ function getClientIp(req: ApiTrackerRequest, maskIp: boolean): string | undefine
   return maskIp ? maskAddress(address) : address;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
   if (!options || typeof options.apiKey !== "string" || options.apiKey.trim() === "") {
     throw new TypeError("apiTracker requires a non-empty apiKey.");
@@ -180,6 +184,20 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
   let closed = false;
   let shutdownDeadlineMs: number | undefined;
   let lastOverflowWarning = 0;
+  let sent = 0;
+  let dropped = 0;
+  let wake: (() => void) | undefined;
+
+  // Shutdown can cut a wait short, so a long Retry-After never holds the process open.
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timeout = setTimeout(resolve, ms);
+      wake = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+    });
+  }
 
   function takeBatch(): RequestLog[] {
     const batch: RequestLog[] = [];
@@ -191,6 +209,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
       if (nextPayloadBytes > MAX_BATCH_BYTES) {
         if (batch.length > 0) break;
         queue.shift();
+        dropped += 1;
         report("warn", "dropped a request log larger than the ingest batch limit.");
         continue;
       }
@@ -221,22 +240,37 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
         });
         if (!response.ok) {
           lastReason = `ingest returned HTTP ${response.status}`;
-          if (response.status === 429) return;
+          if (response.status === 429) {
+            // Retry short rate limits. A daily quota asks for hours, so those logs are dropped.
+            const waitMs = Number(response.headers?.get("retry-after")) * 1000;
+            const timeLeft = Math.min(retryDeadline, shutdownDeadlineMs ?? Number.POSITIVE_INFINITY) - Date.now();
+            if (waitMs > 0 && waitMs < timeLeft) {
+              await sleep(waitMs);
+              continue;
+            }
+            dropped += batch.length;
+            return;
+          }
           if (response.status < 500) {
+            dropped += batch.length;
             report("error", `dropping ${batch.length} request log(s): ${lastReason}`);
             return;
           }
           throw new Error(lastReason);
         }
+        sent += batch.length;
         return;
       } catch (error) {
-        lastReason = "network request failed";
+        if (!lastReason.startsWith("ingest returned")) lastReason = "network request failed";
         const timeLeft = Math.min(retryDeadline, shutdownDeadlineMs ?? Number.POSITIVE_INFINITY) - Date.now();
         if (timeLeft <= 0) break;
-        await sleep(Math.min(BASE_BACKOFF_MS * 2 ** Math.min(attempt, 10), MAX_BACKOFF_MS, timeLeft));
+        const backoff = Math.min(BASE_BACKOFF_MS * 2 ** Math.min(attempt, 10), MAX_BACKOFF_MS);
+        // Jitter keeps many app instances from retrying at the same moment.
+        await sleep(Math.min(backoff * (0.5 + Math.random() / 2), timeLeft));
         attempt += 1;
       }
     }
+    dropped += batch.length;
     report("error", `dropping ${batch.length} request log(s) after retry window: ${lastReason}`);
   }
 
@@ -283,6 +317,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
       closing = true;
       shutdownDeadlineMs = Date.now() + SHUTDOWN_TIMEOUT_MS;
       clearInterval(timer);
+      wake?.();
       await flushAllWithinDeadline();
       closed = true;
       activeTrackers.delete(state);
@@ -317,6 +352,7 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
 
               if (queue.length === MAX_QUEUE_SIZE) {
                 queue.shift();
+                dropped += 1;
                 if (Date.now() - lastOverflowWarning >= 5000) {
                   lastOverflowWarning = Date.now();
                   report("warn", `queue full; dropped the oldest request log (capacity ${MAX_QUEUE_SIZE}).`);
@@ -338,5 +374,6 @@ export function apiTracker(options: ApiTrackerOptions): ApiTrackerMiddleware {
 
   middleware.flush = flushOne;
   middleware.shutdown = state.shutdown;
+  middleware.stats = () => ({ sent, dropped, queued: queue.length });
   return middleware;
 }
