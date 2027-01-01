@@ -201,6 +201,7 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   app.disable("x-powered-by");
   app.use(express.json({ limit: "256kb" }));
 
+  app.get("/", (_req, res) => res.json({ status: "ok", message: "APITrace API is running" }));
   app.get("/health", (_req, res) => res.set("Cache-Control", "no-store").json({ status: "ok" }));
   let readyCacheUntil = 0;
   let readyCacheStatus = 503;
