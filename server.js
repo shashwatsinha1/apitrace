@@ -11,6 +11,7 @@ import { createWebhookCipher, parseWebhookEncryptionKey } from "./lib/webhook-cr
 import { LIMITS } from "./lib/limits.js";
 import { createAuthenticatedUserRateLimiter } from "./lib/authenticated-rate-limit.js";
 import { logger } from "./lib/logger.js";
+import { createUptimeRouter, createUptimeWorker } from "./lib/uptime.js";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 pool.on("error", (error) => logger.error("database_pool_error", { errorCode: error?.code }));
@@ -226,6 +227,7 @@ export function createMonitorApp({ db = pool, tokenSecret = process.env.AUTH_TOK
   app.use("/v1/auth", createAuthRouter({ db, tokenSecret, allowedOrigins, authenticatedUserLimiter }));
   app.use("/v1/projects", requireAuth, authenticatedUserLimiter,
     createCsrfMiddleware(tokenSecret, allowedOrigins), createProjectRouter(db),
+    createUptimeRouter(db),
     createAlertRouter(db, { webhookCipher, tokenSecret, fetchImpl: slackFetchImpl }));
 
   app.post("/v1/deploys", createDeployAuthentication(db, tokenSecret), createDeployMarkerHandler(db));
@@ -299,6 +301,8 @@ export function startMonitor(port = Number(process.env.PORT) || 4000, host = pro
   const alertEvaluator = createAlertEvaluator(pool, { webhookCipher });
   const retentionJob = createRequestLogRetentionJob(pool);
   alertEvaluator.start(60_000);
+  const uptimeWorker = createUptimeWorker(pool, { webhookCipher });
+  uptimeWorker.start();
   void retentionJob.start();
   const server = app.listen(port, host, () => {
     const address = server.address();
@@ -308,6 +312,7 @@ export function startMonitor(port = Number(process.env.PORT) || 4000, host = pro
   server.once("close", () => {
     alertEvaluator.stop();
     retentionJob.stop();
+    uptimeWorker.stop();
   });
   return server;
 }

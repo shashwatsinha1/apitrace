@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, KeyRound, LayoutDashboard, Layers3, PanelLeftClose, Route, X } from 'lucide-react'
+import { Activity, AlertTriangle, HeartPulse, KeyRound, LayoutDashboard, Layers3, PanelLeftClose, Route, X } from 'lucide-react'
 import { NavLink } from 'react-router'
 import { cn } from '@/lib/utils'
 import { BrandMark } from '@/components/brand/BrandMark'
@@ -6,7 +6,7 @@ import { useAuth } from '@/app/auth-context'
 import { userInitials } from '@/lib/user'
 
 const groups = [
-  { label: 'MONITORING', items: [{ to: '/overview', label: 'Overview', icon: LayoutDashboard }, { to: '/projects', label: 'Projects', icon: Layers3 }, { to: '/endpoints', label: 'Endpoints', icon: Route }, { to: '/requests', label: 'Requests', icon: Activity }, { to: '/alerts', label: 'Alerts', icon: AlertTriangle }] },
+  { label: 'MONITORING', items: [{ to: '/overview', label: 'Overview', icon: LayoutDashboard }, { to: '/projects', label: 'Projects', icon: Layers3 }, { to: '/endpoints', label: 'Endpoints', icon: Route }, { to: '/requests', label: 'Requests', icon: Activity }, { to: '/alerts', label: 'Alerts', icon: AlertTriangle }, { to: '/uptime', label: 'Uptime', icon: HeartPulse }] },
   { label: 'CONFIGURATION', items: [{ to: '/api-keys', label: 'API Keys', icon: KeyRound }] },
 ]
 

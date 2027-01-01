@@ -9,6 +9,7 @@ import { OverviewPage } from '@/features/overview/OverviewPage'
 import { ProjectsPage } from '@/features/projects/ProjectsPage'
 import { RequestsPage } from '@/features/requests/RequestsPage'
 import { LandingPage } from '@/features/landing/LandingPage'
+import { UptimePage } from '@/features/uptime/UptimePage'
 import { AuthProvider, GuestOnly, RequireAuth } from './auth'
 import { WorkspaceUIProvider } from './providers'
 
@@ -26,6 +27,7 @@ export function App() {
             <Route path="endpoints" element={<EndpointsPage />} />
             <Route path="requests" element={<RequestsPage />} />
             <Route path="alerts" element={<AlertsPage />} />
+            <Route path="uptime" element={<UptimePage />} />
             <Route path="api-keys" element={<ApiKeysPage />} />
             <Route path="*" element={<Navigate to="/overview" replace />} />
           </Route>

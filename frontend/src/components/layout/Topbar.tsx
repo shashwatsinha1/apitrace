@@ -6,7 +6,7 @@ import { userInitials } from '@/lib/user'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-const titles: Record<string, string> = { '/overview': 'API Analytics', '/projects': 'Projects', '/endpoints': 'Endpoints', '/requests': 'Requests', '/alerts': 'Alerts', '/api-keys': 'API Keys' }
+const titles: Record<string, string> = { '/overview': 'API Analytics', '/projects': 'Projects', '/endpoints': 'Endpoints', '/requests': 'Requests', '/alerts': 'Alerts', '/api-keys': 'API Keys', '/uptime': 'Uptime' }
 
 export function Topbar({ onMenu, onCollapse, collapsed }: { onMenu: () => void; onCollapse: () => void; collapsed: boolean }) {
   const location = useLocation()
