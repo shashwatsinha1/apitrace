@@ -32,6 +32,9 @@ Track Express API traffic, latency, and alerts in one dashboard. [Open the live 
 - Optional per-project Slack incoming webhooks for firing and resolved alerts.
 - Deploy markers on the dashboard chart, recorded with a project API key.
 - Request explorer, endpoint filters, and project-scoped API keys.
+- Uptime monitors with checks every 1, 5, or 15 minutes, up to 5 monitors per project, and 24-hour, 7-day, and 30-day uptime history.
+- Optional project Slack notifications when a monitor goes down or recovers. A monitor is marked down after 2 consecutive failed checks.
+- Uptime checks accept public HTTP(S) addresses only; private and internal addresses and custom ports are blocked. Redirects are not followed.
 
 ## Architecture
 
@@ -49,7 +52,7 @@ The dashboard is hosted at Vercel and the backend API at Render. The SDK sends r
 
 ## SDK quick start
 
-Install the package and add the middleware after creating your Express app. Create a project and API key in the dashboard, then keep the key in your app's environment.
+Install `apitrace-sdk` 1.1.0 and add the middleware after creating your Express app. Create a project and API key in the dashboard, then keep the key in your app's environment.
 
 ```bash
 npm install apitrace-sdk
@@ -73,6 +76,8 @@ app.listen(3000)
 ```
 
 See [sdk/README.md](sdk/README.md) for all options, data collected, and delivery behavior.
+
+The SDK retries transient delivery failures with jittered backoff. For HTTP 429 responses, it retries after `Retry-After` when the wait fits within its retry window; longer waits, such as the daily quota reset, cause the batch to be dropped. Call `middleware.stats()` to read the sent, dropped, and queued log counts since the tracker was created.
 
 ## Record a deploy
 
@@ -150,5 +155,5 @@ The local frontend proxies `/v1` to the backend on port 4000. For backend tests,
 - The free [Render web service can spin down while idle](https://render.com/docs/free). A request starts it again, so the first response can be delayed; SDK log batches can be dropped if their retry window expires before delivery.
 - The alert evaluator runs in the backend process, so alert checks pause while that service sleeps.
 - The authenticated dashboard request limiter uses an in-memory store and resets when the server restarts.
-- ApiTrace only sees what the SDK sends, so it cannot detect that an app is completely down. There is no uptime check yet.
+- Uptime checks run from one location in the backend process and pause while the service sleeps.
 - Password reset is not implemented yet.
