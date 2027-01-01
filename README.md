@@ -52,7 +52,7 @@ flowchart LR
   DB --> Alerts[Alert evaluator]
   Alerts -->|Optional notifications| Slack[Project Slack webhook]
   DB --> Uptime[Uptime worker]
-  Uptime -->|HTTP(S) checks| Public[Public endpoints]
+    Uptime -->|"HTTP(S) checks"| Public[Public endpoints]
   DB --> Deploys[Deploy markers]
 ```
 
